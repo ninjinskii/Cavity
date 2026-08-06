@@ -87,6 +87,11 @@ class FragmentHome : Fragment(R.layout.fragment_home), FragmentWinesParent {
 
         viewLifecycleOwner.lifecycleScope.launch {
             homeViewModel.state.collect {
+                it.countyToScroll?.let { countyId ->
+                    setCurrentCounty(countyId)
+                    homeViewModel.acknowledgeCountyScroll()
+                }
+
                 binding.update(it)
             }
         }
@@ -113,7 +118,6 @@ class FragmentHome : Fragment(R.layout.fragment_home), FragmentWinesParent {
                 homeViewModel.event.collect {
                     when (it) {
                         is HomeEvent.Navigation -> navigate(it.appRoute, pendingSharedElement)
-                        is HomeEvent.ScrollToCounty -> setCurrentCounty(it.countyId)
                     }
                 }
             }

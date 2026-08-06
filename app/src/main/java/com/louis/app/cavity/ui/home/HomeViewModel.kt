@@ -1,6 +1,7 @@
 package com.louis.app.cavity.ui.home
 
 import android.app.Application
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.createSavedStateHandle
@@ -18,7 +19,6 @@ import com.louis.app.cavity.domain.repository.WineRepository
 import com.louis.app.cavity.domain.stats.RoomStatsQueries
 import com.louis.app.cavity.model.County
 import com.louis.app.cavity.model.CountyDetails
-import com.louis.app.cavity.ui.BaseViewModel
 import com.louis.app.cavity.ui.navigation.AppRoute
 import com.louis.app.cavity.ui.navigation.HomeRoute
 import com.louis.app.cavity.util.save
@@ -27,18 +27,19 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 sealed interface HomeEvent {
     data class Navigation(val appRoute: AppRoute) : HomeEvent
-    data class ScrollToCounty(val countyId: Long) : HomeEvent
 }
 
 data class LastWineChange(val wineId: Long, val countyId: Long)
@@ -54,7 +55,8 @@ data class HomeUiState(
     val nonEmptyCounties: List<County> = emptyList(),
     val storageLocations: List<String> = emptyList(),
     val storageLocation: String? = null,
-    val showStorageDialog: Boolean = false
+    val showStorageDialog: Boolean = false,
+    val countyToScroll: Long? = null
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -67,15 +69,17 @@ class HomeViewModel(
     private val getCountyDetails: GetCountyDetails,
     private val errorReporter: ErrorReporter,
     savedStateHandle: SavedStateHandle
-) :
-    BaseViewModel<HomeUiState, HomeEvent>(app, HomeUiState()) {
+) : AndroidViewModel(app) {
 
     private val _storageSelection = MutableStateFlow(StorageFilter(requestId = 0, location = null))
     private val _observedCountyId = MutableStateFlow<Long?>(null)
     private val _pendingWineChange = MutableStateFlow<LastWineChange?>(null)
     private val _pendingScroll = MutableStateFlow<PendingCountyScroll?>(null)
     private val _transitionReady = MutableStateFlow(false)
+    private val _event = MutableSharedFlow<HomeEvent>(extraBufferCapacity = 1)
 
+    val state: StateFlow<HomeUiState> get() = uiStateFlow
+    val event: SharedFlow<HomeEvent> = _event.asSharedFlow()
     val pendingWineChange: StateFlow<LastWineChange?> get() = _pendingWineChange
     val transitionReady: StateFlow<Boolean> get() = _transitionReady
 
@@ -87,7 +91,7 @@ class HomeViewModel(
     var savedSharedElementCountyId: Long? by savedStateHandle save "sourceCountyId"
 
     private val storageLocationEnabled = prefsRepository.enableBottleStorageLocation
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     private val activeStorageFilter =
         combine(
@@ -97,7 +101,7 @@ class HomeViewModel(
             selection.copy(location = selection.location.takeIf { enabled })
         }.stateIn(
             viewModelScope,
-            SharingStarted.Eagerly,
+            SharingStarted.WhileSubscribed(5000),
             StorageFilter(requestId = 0, location = null)
         )
 
@@ -107,11 +111,9 @@ class HomeViewModel(
                 .map { counties -> CountiesForStorage(filter.requestId, counties) }
         }.stateIn(
             viewModelScope,
-            SharingStarted.Eagerly,
+            SharingStarted.WhileSubscribed(5000),
             CountiesForStorage(requestId = 0, counties = emptyList())
         )
-
-    private val nonEmptyCounties = countiesForActiveStorage.map { it.counties }
 
     private val observedCounty =
         combine(_observedCountyId, activeStorageFilter) { id, filter ->
@@ -135,39 +137,25 @@ class HomeViewModel(
 
     private val uiStateFlow = combine(
         activeStorageFilter,
-        nonEmptyCounties,
+        countiesForActiveStorage,
         observedCounty,
-        storageLocations
-    ) { filter, counties, observedCounty, locations ->
+        storageLocations,
+        _pendingScroll
+    ) { filter, counties, observedCounty, locations, pendingScroll ->
+        val countyToScroll = pendingScroll
+            ?.takeIf { it.requestId == counties.requestId }
+            ?.takeIf { pending -> counties.counties.any { it.id == pending.countyId } }
+            ?.countyId
+
         HomeUiState(
             storageLocation = filter.location,
-            nonEmptyCounties = counties,
+            nonEmptyCounties = counties.counties,
             observedCounty = observedCounty,
             storageLocations = locations,
-            showStorageDialog = locations.isNotEmpty()
+            showStorageDialog = locations.isNotEmpty(),
+            countyToScroll = countyToScroll
         )
-    }
-
-    init {
-        uiStateFlow
-            .onEach { viewState = it }
-            .launchIn(viewModelScope)
-
-        combine(
-            _pendingScroll,
-            countiesForActiveStorage
-        ) { pendingScroll, counties -> pendingScroll to counties }
-            .onEach { (pendingScroll, counties) ->
-                if (pendingScroll?.requestId == counties.requestId) {
-                    _pendingScroll.value = null
-
-                    if (counties.counties.any { it.id == pendingScroll.countyId }) {
-                        emitEvent(HomeEvent.ScrollToCounty(pendingScroll.countyId))
-                    }
-                }
-            }
-            .launchIn(viewModelScope)
-    }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HomeUiState())
 
     fun notifyWineChange(wineId: Long, countyId: Long) {
         _pendingWineChange.value = LastWineChange(wineId, countyId)
@@ -175,6 +163,10 @@ class HomeViewModel(
 
     fun acknowledgeWineChange() {
         _pendingWineChange.value = null
+    }
+
+    fun acknowledgeCountyScroll() {
+        _pendingScroll.value = null
     }
 
     fun setObservedCounty(countyId: Long) {
@@ -258,6 +250,12 @@ class HomeViewModel(
         val (_, bottles, remainingBottles) = wineWithBottles
         val nonEmpty = remainingBottles != bottles.size || bottles.isNotEmpty()
         return !nonEmpty
+    }
+
+    private fun emitEvent(event: HomeEvent) {
+        viewModelScope.launch {
+            _event.emit(event)
+        }
     }
 
     companion object {
