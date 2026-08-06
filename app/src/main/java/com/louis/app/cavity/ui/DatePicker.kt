@@ -8,7 +8,6 @@ import com.google.android.material.datepicker.MaterialDatePicker
 import com.google.android.material.textfield.TextInputLayout
 import com.google.android.material.textfield.TextInputLayout.END_ICON_NONE
 import com.louis.app.cavity.domain.error.ErrorReporterFactory
-import com.louis.app.cavity.domain.error.SentryErrorReporter
 import com.louis.app.cavity.util.DateFormatter
 
 class DatePicker(

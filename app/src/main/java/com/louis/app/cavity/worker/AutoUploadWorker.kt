@@ -16,6 +16,7 @@ import com.louis.app.cavity.domain.error.SentryErrorReporter
 import com.louis.app.cavity.domain.repository.HistoryRepository
 import com.louis.app.cavity.ui.notifications.NotificationBuilder
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 
 // This worker is designed to be used with a one shot work or a periodic work,
 // using progress as a return value when used periodically
@@ -51,7 +52,7 @@ class AutoUploadWorker(private val context: Context, params: WorkerParameters) :
             }
 
             override fun onUnauthorized(): Data {
-                prefsRepository.setApiToken("")
+                runBlocking { prefsRepository.setApiToken("") }
                 sendNotification(
                     R.string.auto_backup_failed_title,
                     R.string.auto_backup_unauthorized

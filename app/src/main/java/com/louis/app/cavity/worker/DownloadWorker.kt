@@ -7,7 +7,6 @@ import androidx.work.WorkerParameters
 import com.louis.app.cavity.domain.error.ErrorReporterFactory
 import com.louis.app.cavity.domain.repository.AccountRepository
 import com.louis.app.cavity.domain.repository.WineRepository
-import com.louis.app.cavity.domain.error.SentryErrorReporter
 import com.louis.app.cavity.domain.repository.BottleRepository
 import com.louis.app.cavity.domain.repository.CountyRepository
 import com.louis.app.cavity.domain.repository.FriendRepository

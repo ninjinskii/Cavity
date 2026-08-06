@@ -51,7 +51,7 @@ class ActivityMain : AppCompatActivity(), SnackbarProvider, NavigationProvider {
     private val addItemViewModel: AddItemViewModel by viewModels()
     private val tastingViewModel: TastingViewModel by viewModels()
     private val loginViewModel: LoginViewModel by viewModels { LoginViewModel.Factory }
-    private val settingsViewModel: SettingsViewModel by viewModels()
+    private val settingsViewModel: SettingsViewModel by viewModels { SettingsViewModel.Factory }
 
     override val navigator = Navigator(this)
 

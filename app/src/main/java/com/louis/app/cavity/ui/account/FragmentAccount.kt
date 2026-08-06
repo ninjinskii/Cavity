@@ -43,7 +43,7 @@ class FragmentAccount : Fragment(R.layout.fragment_account) {
     private var _binding: FragmentAccountBinding? = null
     private val binding get() = _binding!!
     private val loginViewModel: LoginViewModel by activityViewModels { LoginViewModel.Factory }
-    private val settingsViewModel: SettingsViewModel by activityViewModels()
+    private val settingsViewModel: SettingsViewModel by activityViewModels { SettingsViewModel.Factory }
     private val importExportViewModel: ImportExportViewModel by activityViewModels()
 
     private var wannaImport = false

@@ -1,7 +1,7 @@
 package com.louis.app.cavity.ui
 
 import android.app.Application
-import com.louis.app.cavity.domain.error.SentryErrorReporter
+import com.louis.app.cavity.domain.error.ErrorReporterFactory
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 

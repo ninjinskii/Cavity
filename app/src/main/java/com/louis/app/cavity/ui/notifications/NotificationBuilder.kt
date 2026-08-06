@@ -20,7 +20,7 @@ import androidx.navigation.NavDeepLinkBuilder
 import com.bumptech.glide.Glide
 import com.bumptech.glide.request.FutureTarget
 import com.louis.app.cavity.R
-import com.louis.app.cavity.domain.error.SentryErrorReporter
+import com.louis.app.cavity.domain.error.ErrorReporterFactory
 import com.louis.app.cavity.model.Tasting
 import com.louis.app.cavity.model.TastingAction
 import com.louis.app.cavity.model.Wine

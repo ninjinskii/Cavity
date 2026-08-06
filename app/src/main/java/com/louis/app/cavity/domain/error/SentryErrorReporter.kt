@@ -1,10 +1,7 @@
 package com.louis.app.cavity.domain.error
 
-import android.app.Application
 import android.content.Context
-import com.louis.app.cavity.BuildConfig
 import com.louis.app.cavity.domain.Environment
-import com.louis.app.cavity.domain.repository.PrefsRepository
 import io.sentry.Sentry
 import io.sentry.SentryLevel
 import io.sentry.SentryOptions
@@ -16,11 +13,11 @@ class SentryErrorReporter private constructor(context: Context) : ErrorReporter 
         @Volatile
         private var instance: ErrorReporter? = null
 
-        /*fun getInstance(context: Context): ErrorReporter {
+        fun getInstance(context: Context): ErrorReporter {
             return instance ?: synchronized(this) {
                 instance ?: SentryErrorReporter(context).also { instance = it }
             }
-        }*/
+        }
     }
 
     init {

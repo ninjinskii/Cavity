@@ -57,6 +57,7 @@ class FragmentLogin : Fragment(R.layout.fragment_login) {
         setListeners()
 
         loginViewModel.silentLogin()
+        loginViewModel.loadLastLogin()
     }
 
     private fun applyInsets() {
@@ -84,7 +85,10 @@ class FragmentLogin : Fragment(R.layout.fragment_login) {
                     loginViewModel.event.collect { event ->
                         when (event) {
                             is LoginEvent.NavigateToConfirm -> navigate(LoginRoute.ConfirmAccount)
-                            is LoginEvent.PrefillLastLogin -> binding.login.text = event.login
+                            is LoginEvent.PrefillLastLogin -> {
+                                binding.login.setText(event.login)
+                                if (event.login.isNotBlank()) binding.login.requestFocus()
+                            }
                             else -> Unit
                         }
                     }
@@ -147,11 +151,6 @@ class FragmentLogin : Fragment(R.layout.fragment_login) {
             popBackStack()
         }
 
-        binding.login.setText(state.lastLogin)
-
-        if (state.lastLogin.isNotBlank()) {
-            binding.login.requestFocus()
-        }
     }
 
     override fun onDetach() {

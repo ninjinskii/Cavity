@@ -140,15 +140,11 @@ class FragmentWines : Fragment(R.layout.fragment_wines) {
             return
         }
 
-        for (i in 0 until adapter.itemCount) {
-            val adapterWineId = adapter.getItemId(i)
+        val position = adapter.highlightWine(wineId)
 
-            if (wineId == adapterWineId) {
-                adapter.highlightPosition = i
-                binding.wineList.smoothScrollToPosition(i)
-                homeViewModel.acknowledgeWineChange()
-                return
-            }
+        if (position != null) {
+            binding.wineList.smoothScrollToPosition(position)
+            homeViewModel.acknowledgeWineChange()
         }
     }
 

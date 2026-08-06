@@ -32,7 +32,7 @@ class FragmentInquireDates : Step(R.layout.fragment_inquire_dates) {
     private var datePicker: DatePicker? = null
     private var _binding: FragmentInquireDatesBinding? = null
     private val binding get() = _binding!!
-    private val settingsViewModel: SettingsViewModel by activityViewModels()
+    private val settingsViewModel: SettingsViewModel by activityViewModels { SettingsViewModel.Factory }
     private val addBottleViewModel: AddBottleViewModel by viewModels(
         ownerProducer = { requireParentFragment() }
     )

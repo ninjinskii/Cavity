@@ -55,7 +55,7 @@ class FragmentCamera : Fragment(R.layout.fragment_camera) {
     private lateinit var errorReporter: ErrorReporter
     private var _binding: FragmentCameraBinding? = null
     private val binding get() = _binding!!
-    private val settingsViewModel: SettingsViewModel by activityViewModels()
+    private val settingsViewModel: SettingsViewModel by activityViewModels { SettingsViewModel.Factory }
 
     private var camera: Camera? = null
 

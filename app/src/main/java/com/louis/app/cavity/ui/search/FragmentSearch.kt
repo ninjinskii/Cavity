@@ -96,7 +96,7 @@ class FragmentSearch : Step(R.layout.fragment_search) {
     private var _filtersBinding: SearchFiltersBinding? = null
     private val filtersBinding get() = _filtersBinding!!
 
-    private val settingsViewModel: SettingsViewModel by activityViewModels()
+    private val settingsViewModel: SettingsViewModel by activityViewModels { SettingsViewModel.Factory }
     private val addItemViewModel: AddItemViewModel by activityViewModels()
     private val searchViewModel: SearchViewModel by viewModels()
     private val addTastingViewModel: AddTastingViewModel by viewModels(

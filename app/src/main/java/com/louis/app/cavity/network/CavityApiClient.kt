@@ -5,6 +5,8 @@ import com.louis.app.cavity.db.HistoryEntryTypeAdapter
 import com.louis.app.cavity.domain.repository.PrefsRepository
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
@@ -28,7 +30,7 @@ object CavityApiClient {
     fun buildRetrofitInstance(locale: String, prefsRepository: PrefsRepository): Retrofit {
         val httpClient = OkHttpClient.Builder()
             .addInterceptor {
-                val token = prefsRepository.getApiToken()
+                val token = runBlocking { prefsRepository.apiToken.first() }
                 val request = it.request().newBuilder()
                     .addHeader("Authorization", "Bearer $token")
                     .addHeader("Accept-Language", locale)

@@ -13,7 +13,7 @@ import com.google.android.material.transition.MaterialElevationScale
 import com.google.android.material.transition.MaterialFadeThrough
 import com.google.android.material.transition.MaterialSharedAxis
 import com.louis.app.cavity.R
-import com.louis.app.cavity.domain.error.SentryErrorReporter
+import com.louis.app.cavity.domain.error.ErrorReporterFactory
 import com.louis.app.cavity.util.requireThemeColor
 
 class MaterialTransitionHelper(private val fragment: Fragment) {

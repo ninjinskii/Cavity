@@ -6,7 +6,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.louis.app.cavity.domain.repository.AccountRepository
 import com.louis.app.cavity.domain.backup.BackupBuilder
-import com.louis.app.cavity.domain.error.SentryErrorReporter
+import com.louis.app.cavity.domain.error.ErrorReporterFactory
 
 class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     private val accountRepository = AccountRepository.getInstance(context as Application)

@@ -15,8 +15,7 @@ object ErrorReporterFactory {
             runBlocking { prefsRepository.errorReportingConsent.first() }
 
         return if (consentToErrorReports) {
-//            ErrorReporterFactory.create(context)
-            FakeErrorReporter()
+            SentryErrorReporter.getInstance(context)
         } else {
             LoggerErrorReporter()
         }

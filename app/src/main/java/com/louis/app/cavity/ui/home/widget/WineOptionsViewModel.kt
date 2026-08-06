@@ -11,7 +11,7 @@ import com.louis.app.cavity.R
 import com.louis.app.cavity.domain.delegates.RemoveWine
 import com.louis.app.cavity.domain.delegates.RemoveWineUseCase
 import com.louis.app.cavity.domain.delegates.UseCaseResult
-import com.louis.app.cavity.domain.error.SentryErrorReporter
+import com.louis.app.cavity.domain.error.ErrorReporterFactory
 import com.louis.app.cavity.domain.repository.BottleRepository
 import com.louis.app.cavity.domain.repository.WineRepository
 import com.louis.app.cavity.model.Wine

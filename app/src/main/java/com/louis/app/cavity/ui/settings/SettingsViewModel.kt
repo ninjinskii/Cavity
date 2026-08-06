@@ -2,7 +2,10 @@ package com.louis.app.cavity.ui.settings
 
 import android.app.Application
 import androidx.annotation.StringRes
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.louis.app.cavity.domain.repository.PrefsRepository
 import com.louis.app.cavity.ui.BaseViewModel
 import kotlinx.coroutines.flow.SharingStarted
@@ -15,6 +18,7 @@ sealed interface SettingsEvent {
 }
 
 data class SettingsState(
+    val isLoading: Boolean = false,
     val skewBottle: Boolean = false,
     val defaultCurrency: String = "€",
     val templateSize: Float = 1f
@@ -44,6 +48,21 @@ class SettingsViewModel(
             SharingStarted.Eagerly,
             false
         )
+
+    private val skewBottleSync = skewBottle.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    private val defaultCurrencySync = defaultCurrency.stateIn(viewModelScope, SharingStarted.Eagerly, "€")
+    private val templateSizeSync = templateSize.stateIn(viewModelScope, SharingStarted.Eagerly, 0.9f)
+    private val autoBackupSync = autoBackup.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    private val preventScreenshotsSync = preventScreenshots.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    private val enableBottleStorageLocationSync = enableBottleStorageLocation.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    fun getSkewBottle() = skewBottleSync.value
+    fun getDefaultCurrency() = defaultCurrencySync.value
+    fun getTemplateSize() = templateSizeSync.value
+    fun getAutoBackup() = autoBackupSync.value
+    fun getErrorReportingConsent() = errorReportingConsentSync.value
+    fun getPreventScreenshots() = preventScreenshotsSync.value
+    fun getEnableBottleStorageLocation() = enableBottleStorageLocationSync.value
 
     fun setSkewBottle(skew: Boolean) {
         viewModelScope.launch {
@@ -90,5 +109,14 @@ class SettingsViewModel(
 
     fun notifyWindowFocusChanged(hasFocus: Boolean) {
         emitEvent(SettingsEvent.WindowFocusChanged(hasFocus))
+    }
+
+    companion object {
+        val Factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                SettingsViewModel(app, PrefsRepository.getInstance(app))
+            }
+        }
     }
 }

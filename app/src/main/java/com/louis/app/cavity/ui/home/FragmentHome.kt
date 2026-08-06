@@ -84,29 +84,26 @@ class FragmentHome : Fragment(R.layout.fragment_home), FragmentWinesParent {
         setListeners()
 
         viewLifecycleOwner.lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                launch {
-                    homeViewModel.event.collect {
-                        when (it) {
-                            is HomeEvent.Navigation -> navigate(it.appRoute, pendingSharedElement)
-                            is HomeEvent.ScrollToCounty -> setCurrentCounty(it.countyId)
-                        }
-                    }
+            homeViewModel.state.collect {
+                if (it.transitionReady) {
+                    startPostponedEnterTransition()
+                    homeViewModel.acknowledgeTransition()
                 }
 
-                launch {
-                    // Not using collectLatest, lastWineChange is kind of an event
-                    homeViewModel.state.collect {
-                        if (it.transitionReady) {
-                            startPostponedEnterTransition()
-                            homeViewModel.acknowledgeTransition()
-                        }
+                it.lastWineChange?.let { change ->
+                    binding.viewPager.post { setCurrentCounty(change.countyId) }
+                }
 
-                        it.lastWineChange?.let { change ->
-                            binding.viewPager.post { setCurrentCounty(change.countyId) }
-                        }
+                binding.update(it)
+            }
+        }
 
-                        binding.update(it)
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                homeViewModel.event.collect {
+                    when (it) {
+                        is HomeEvent.Navigation -> navigate(it.appRoute, pendingSharedElement)
+                        is HomeEvent.ScrollToCounty -> setCurrentCounty(it.countyId)
                     }
                 }
             }
@@ -228,7 +225,9 @@ class FragmentHome : Fragment(R.layout.fragment_home), FragmentWinesParent {
 
         // TODO: check si la condition est nécessaire. améliorer si possible
         if (counties.isNotEmpty() && counties != (viewPager.adapter as? WinesPagerAdapter)?.counties) {
-            tab.adapter = tabAdapter
+            if (tab.adapter == null) {
+                tab.adapter = tabAdapter
+            }
             viewPager.adapter =
                 WinesPagerAdapter(childFragmentManager, viewLifecycleOwner.lifecycle, counties)
             tabAdapter?.submitList(counties)
@@ -317,6 +316,8 @@ class FragmentHome : Fragment(R.layout.fragment_home), FragmentWinesParent {
             countyDetails.root.setVisible(false, invisible = true)
             countyDetailsScrim.setVisible(false)
         }
+
+        homeViewModel.clearObservedCounty()
     }
 
     private fun setCurrentCounty(countyId: Long) {

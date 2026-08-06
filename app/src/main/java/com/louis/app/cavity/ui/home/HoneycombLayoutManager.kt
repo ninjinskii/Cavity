@@ -439,7 +439,19 @@ class HoneycombLayoutManager(private val colCount: Int, private val orientation:
         state: RecyclerView.State,
         position: Int
     ) {
-        LinearSmoothScroller(recyclerView.context).run {
+        object : LinearSmoothScroller(recyclerView.context) {
+            override fun calculateDtToFit(
+                viewStart: Int,
+                viewEnd: Int,
+                boxStart: Int,
+                boxEnd: Int,
+                snapPreference: Int
+            ): Int {
+                val viewCenter = (viewStart + viewEnd) / 2
+                val boxCenter = (boxStart + boxEnd) / 2
+                return boxCenter - viewCenter
+            }
+        }.run {
             targetPosition = position
             startSmoothScroll(this)
         }

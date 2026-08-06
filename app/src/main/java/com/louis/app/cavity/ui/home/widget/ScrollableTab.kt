@@ -28,6 +28,7 @@ class ScrollableTab @JvmOverloads constructor(
     private val snapHelper: LinearSnapHelper
     private val layoutManager = LinearLayoutManager(context, HORIZONTAL, false)
     private var viewPager: ViewPager2? = null
+    private var observedAdapter: Adapter<*>? = null
     private var isRVScrolling = true
     private var pagerInitiatedScroll = false
     private var pageChangeListener: ((position: Int) -> Unit)? = null
@@ -132,8 +133,14 @@ class ScrollableTab @JvmOverloads constructor(
     }
 
     override fun setAdapter(adapter: Adapter<*>?) {
+        if (observedAdapter === adapter) {
+            return
+        }
+
+        observedAdapter?.unregisterAdapterDataObserver(adapterObserver)
         super.setAdapter(adapter)
         adapter?.registerAdapterDataObserver(adapterObserver)
+        observedAdapter = adapter
     }
 
     override fun setElevation(elevation: Float) {
@@ -180,6 +187,7 @@ class ScrollableTab @JvmOverloads constructor(
             return
         }
 
+        this.viewPager?.unregisterOnPageChangeCallback(pagerObserver)
         this.viewPager = viewPager
 
 
@@ -227,11 +235,8 @@ class ScrollableTab @JvmOverloads constructor(
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         viewPager?.unregisterOnPageChangeCallback(pagerObserver)
-        try {
-            adapter?.unregisterAdapterDataObserver(adapterObserver)
-        } catch (_: IllegalStateException) {
-            // Do nothing
-        }
+        observedAdapter?.unregisterAdapterDataObserver(adapterObserver)
+        observedAdapter = null
         pageChangeListener = null
         viewPager = null
     }

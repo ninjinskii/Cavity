@@ -64,7 +64,7 @@ class FragmentBottleDetails : Fragment(R.layout.fragment_bottle_details) {
     private lateinit var errorReporter: ErrorReporter
     private var _binding: FragmentBottleDetailsBinding? = null
     private val binding get() = _binding!!
-    private val settingsViewModel: SettingsViewModel by activityViewModels()
+    private val settingsViewModel: SettingsViewModel by activityViewModels { SettingsViewModel.Factory }
     private val bottleDetailsViewModel: BottleDetailsViewModel by viewModels()
     private val addItemViewModel: AddItemViewModel by activityViewModels()
     private val consumeGiftBottleViewModel: ConsumeGiftBottleViewModel by viewModels()
