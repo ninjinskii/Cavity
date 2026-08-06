@@ -63,7 +63,7 @@ class FragmentWines : Fragment(R.layout.fragment_wines) {
 
                     wineAdapter?.submitList(wines) {
                         homeViewModel.notifyWineObservingStarted(countyId)
-                        homeViewModel.viewState.lastWineChange?.let {
+                        homeViewModel.pendingWineChange.value?.let {
                             binding.wineList.post {
                                 scrollToWine(it)
                             }

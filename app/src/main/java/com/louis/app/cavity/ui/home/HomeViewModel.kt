@@ -26,6 +26,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -50,12 +51,10 @@ private data class PendingCountyScroll(val countyId: Long, val requestId: Long)
 
 data class HomeUiState(
     val observedCounty: CountyDetails? = null,
-    val lastWineChange: LastWineChange? = null,
     val nonEmptyCounties: List<County> = emptyList(),
     val storageLocations: List<String> = emptyList(),
     val storageLocation: String? = null,
-    val showStorageDialog: Boolean = false,
-    val transitionReady: Boolean = false
+    val showStorageDialog: Boolean = false
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -73,9 +72,12 @@ class HomeViewModel(
 
     private val _storageSelection = MutableStateFlow(StorageFilter(requestId = 0, location = null))
     private val _observedCountyId = MutableStateFlow<Long?>(null)
-    private val _lastWineChange = MutableStateFlow<LastWineChange?>(null)
+    private val _pendingWineChange = MutableStateFlow<LastWineChange?>(null)
     private val _pendingScroll = MutableStateFlow<PendingCountyScroll?>(null)
     private val _transitionReady = MutableStateFlow(false)
+
+    val pendingWineChange: StateFlow<LastWineChange?> get() = _pendingWineChange
+    val transitionReady: StateFlow<Boolean> get() = _transitionReady
 
     /**
      * countyId from the arguments of the fragment that initiated a navigation shared element
@@ -135,19 +137,15 @@ class HomeViewModel(
         activeStorageFilter,
         nonEmptyCounties,
         observedCounty,
-        storageLocations,
-        _lastWineChange
-    ) { filter, counties, observedCounty, locations, lastWineChange ->
+        storageLocations
+    ) { filter, counties, observedCounty, locations ->
         HomeUiState(
             storageLocation = filter.location,
             nonEmptyCounties = counties,
             observedCounty = observedCounty,
             storageLocations = locations,
-            showStorageDialog = locations.isNotEmpty(),
-            lastWineChange = lastWineChange
+            showStorageDialog = locations.isNotEmpty()
         )
-    }.combine(_transitionReady) { state, transitionReady ->
-        state.copy(transitionReady = transitionReady)
     }
 
     init {
@@ -172,11 +170,11 @@ class HomeViewModel(
     }
 
     fun notifyWineChange(wineId: Long, countyId: Long) {
-        _lastWineChange.value = LastWineChange(wineId, countyId)
+        _pendingWineChange.value = LastWineChange(wineId, countyId)
     }
 
     fun acknowledgeWineChange() {
-        _lastWineChange.value = null
+        _pendingWineChange.value = null
     }
 
     fun setObservedCounty(countyId: Long) {

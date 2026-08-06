@@ -34,6 +34,8 @@ import com.louis.app.cavity.ui.navigation.HomeRoute
 import com.louis.app.cavity.ui.navigation.navigate
 import com.louis.app.cavity.ui.navigation.fragmentResultListener
 import com.louis.app.cavity.util.*
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 
 class FragmentHome : Fragment(R.layout.fragment_home), FragmentWinesParent {
@@ -85,16 +87,24 @@ class FragmentHome : Fragment(R.layout.fragment_home), FragmentWinesParent {
 
         viewLifecycleOwner.lifecycleScope.launch {
             homeViewModel.state.collect {
-                if (it.transitionReady) {
+                binding.update(it)
+            }
+        }
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            combine(homeViewModel.state, homeViewModel.pendingWineChange) { _, change -> change }
+                .filterNotNull()
+                .collect { change ->
+                    binding.viewPager.post { setCurrentCounty(change.countyId) }
+                }
+        }
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            homeViewModel.transitionReady.collect { ready ->
+                if (ready) {
                     startPostponedEnterTransition()
                     homeViewModel.acknowledgeTransition()
                 }
-
-                it.lastWineChange?.let { change ->
-                    binding.viewPager.post { setCurrentCounty(change.countyId) }
-                }
-
-                binding.update(it)
             }
         }
 
