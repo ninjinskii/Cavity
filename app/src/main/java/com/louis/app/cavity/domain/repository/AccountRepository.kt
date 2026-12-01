@@ -1,6 +1,8 @@
 package com.louis.app.cavity.domain.repository
 
 import android.app.Application
+import android.util.Log
+import com.louis.app.cavity.BuildConfig
 import com.louis.app.cavity.R
 import com.louis.app.cavity.domain.error.ErrorReporter
 import com.louis.app.cavity.domain.error.ErrorReporterFactory
@@ -278,6 +280,9 @@ class AccountRepository private constructor(private val app: Application) {
                 }
 
                 else -> ApiResponse.UnknownError.also {
+                    if (BuildConfig.DEBUG) {
+                        Log.e("CavityNetwork", "Response processing -> ${t.javaClass.simpleName}")
+                    }
                     errorReporter.captureException(t)
                 }
             }
