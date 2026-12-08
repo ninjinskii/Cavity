@@ -1,0 +1,4 @@
+- The storage location filter only shows wines in stock at that location.
+- Jump to older dates faster in the history.
+- Fixed chart labels and the statistics comparison screen.
+- Improved account backups.

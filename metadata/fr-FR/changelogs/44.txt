@@ -1,0 +1,4 @@
+- Le filtre par lieu de stockage affiche uniquement les vins qui y sont en stock.
+- Accès plus rapide aux dates anciennes dans l’historique.
+- Corrections de l’affichage des statistiques et de leur écran de comparaison.
+- Amélioration de la sauvegarde du compte.
