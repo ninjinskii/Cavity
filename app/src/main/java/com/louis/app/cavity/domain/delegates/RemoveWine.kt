@@ -1,26 +1,25 @@
 package com.louis.app.cavity.domain.delegates
 
 import com.louis.app.cavity.R
+import com.louis.app.cavity.domain.TransactionRunner
 import com.louis.app.cavity.domain.error.ErrorReporter
 import com.louis.app.cavity.domain.repository.BottleRepository
 import com.louis.app.cavity.domain.repository.WineRepository
 import com.louis.app.cavity.model.Wine
 import com.louis.app.cavity.util.toBoolean
-import com.louis.app.cavity.util.toInt
+import kotlinx.coroutines.CancellationException
 
 interface RemoveWineUseCase {
     suspend operator fun invoke(wine: Wine?): UseCaseResult
     suspend fun deleteWine(wine: Wine?): UseCaseResult
 }
 
-// TODO: demande à une ia comment on gère ce soucis de transcation, car théoriquement il faut avoir accès à la bdd pour faire une transcation
-// mais seul les repo ont accès à la bdd. Ducoup on utilise un des repor pour faire une transaction multi item entre plusieurs repo, mais on choisi un repo arbitrairement
 class RemoveWine(
     private val wineRepository: WineRepository,
     private val bottleRepository: BottleRepository,
+    private val transactions: TransactionRunner,
     private val errorReporter: ErrorReporter
-) :
-    RemoveWineUseCase {
+) : RemoveWineUseCase {
 
     /**
      * Remove the wine if no associated consumed bottle are bound to it.
@@ -34,19 +33,22 @@ class RemoveWine(
         }
 
         try {
-            val wineBottles = bottleRepository.getBottlesForWineNotLive(wine.id)
-            val (consumed, stock) = wineBottles.partition { it.consumed.toBoolean() }
+            transactions.runInTransaction {
+                val bottles = bottleRepository.getBottlesForWineNotLive(wine.id)
+                val (consumed, stock) = bottles.partition { it.consumed.toBoolean() }
 
-            bottleRepository.transaction {
                 bottleRepository.deleteBottles(stock)
 
-                when {
-                    consumed.isNotEmpty() -> hideWine(wine)
-                    else -> wineRepository.deleteWine(wine)
+                if (consumed.isNotEmpty()) {
+                    wineRepository.hideWineById(wine.id)
+                } else {
+                    wineRepository.deleteWineById(wine.id)
                 }
             }
 
             return UseCaseResult.Success(R.string.wine_deleted)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             errorReporter.captureException(e)
             return UseCaseResult.Fail()
@@ -65,14 +67,11 @@ class RemoveWine(
         try {
             wineRepository.deleteWine(wine)
             return UseCaseResult.Success(R.string.wine_deleted)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             errorReporter.captureException(e)
             return UseCaseResult.Fail()
         }
-    }
-
-    private suspend fun hideWine(wine: Wine) {
-        val updatedWine = wine.copy(hidden = true.toInt())
-        wineRepository.updateWine(updatedWine)
     }
 }

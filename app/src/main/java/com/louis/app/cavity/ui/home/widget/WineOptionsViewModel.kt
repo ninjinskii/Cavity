@@ -9,6 +9,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.louis.app.cavity.R
+import com.louis.app.cavity.db.CavityDatabase
+import com.louis.app.cavity.db.RoomTransactionRunner
 import com.louis.app.cavity.domain.delegates.RemoveWine
 import com.louis.app.cavity.domain.delegates.RemoveWineUseCase
 import com.louis.app.cavity.domain.delegates.UseCaseResult
@@ -55,7 +57,8 @@ class WineOptionsViewModel(
                 val errorReporter = ErrorReporterFactory.create(app)
                 val bottleRepository = BottleRepository.getInstance(app)
                 val wineRepository = WineRepository.getInstance(app)
-                val wineRemover = RemoveWine(wineRepository, bottleRepository, errorReporter)
+                val transactions = RoomTransactionRunner(CavityDatabase.getInstance(app))
+                val wineRemover = RemoveWine(wineRepository, bottleRepository, transactions, errorReporter)
                 val savedState = createSavedStateHandle()
                 WineOptionsViewModel(app, wineRemover, wineRepository, savedState)
             }
