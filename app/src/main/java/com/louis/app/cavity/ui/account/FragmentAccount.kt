@@ -44,7 +44,9 @@ class FragmentAccount : Fragment(R.layout.fragment_account) {
     private val binding get() = _binding!!
     private val loginViewModel: LoginViewModel by activityViewModels { LoginViewModel.Factory }
     private val settingsViewModel: SettingsViewModel by activityViewModels { SettingsViewModel.Factory }
-    private val importExportViewModel: ImportExportViewModel by activityViewModels()
+    private val importExportViewModel: ImportExportViewModel by activityViewModels {
+        ImportExportViewModel.Factory
+    }
 
     private var wannaImport = false
 
@@ -123,7 +125,7 @@ class FragmentAccount : Fragment(R.layout.fragment_account) {
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
-                    loginViewModel.state.collect { state ->
+                    loginViewModel.uiState.collect { state ->
                         val account = state.account
                         if (account != null) {
                             binding.email.text = account.email

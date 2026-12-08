@@ -34,7 +34,9 @@ class FriendPickerBottomSheet : BottomSheetDialogFragment(R.layout.bottom_sheet_
     private var _binding: BottomSheetPickFriendBinding? = null
     private val binding get() = _binding!!
     private val friendPickerViewModel: FriendPickerViewModel by viewModels(
-        ownerProducer = { requireParentFragment() }
+        ownerProducer = { requireParentFragment() },
+        extrasProducer = { requireParentFragment().defaultViewModelCreationExtras },
+        factoryProducer = { FriendPickerViewModel.Factory }
     )
     private lateinit var adapter: PickFriendRecyclerAdapter
 
@@ -62,7 +64,7 @@ class FriendPickerBottomSheet : BottomSheetDialogFragment(R.layout.bottom_sheet_
         initRecyclerView()
         initFriendTextSwitcher()
 
-        lifecycleScope.launch {
+        viewLifecycleOwner.lifecycleScope.launch {
             delay(300)
             executeScrollToRequest()
         }
@@ -75,8 +77,8 @@ class FriendPickerBottomSheet : BottomSheetDialogFragment(R.layout.bottom_sheet_
     private fun observe() {
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                friendPickerViewModel.getPickableFriends().collect {
-                    adapter.submitList(it) {
+                friendPickerViewModel.pickableFriends.collect { friends ->
+                    adapter.submitList(friends) {
                         (dialog as BottomSheetDialog).behavior.peekHeight =
                             requireContext().dpToPx(500f).toInt()
                     }
@@ -87,7 +89,7 @@ class FriendPickerBottomSheet : BottomSheetDialogFragment(R.layout.bottom_sheet_
 
     private fun setListeners() {
         with(binding) {
-            sortText.setOnClickListener { friendPickerViewModel.toggleSortFriendsByPreference() }
+            search.setText(friendPickerViewModel.getFriendFilterQuery())
             search.doAfterTextChanged { friendPickerViewModel.setFriendFilterQuery(it.toString()) }
         }
     }

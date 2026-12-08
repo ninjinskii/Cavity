@@ -6,6 +6,9 @@ import androidx.annotation.IdRes
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.louis.app.cavity.R
 import com.louis.app.cavity.databinding.DialogAddReviewBinding
@@ -17,17 +20,19 @@ import com.louis.app.cavity.ui.addbottle.viewmodel.ReviewManager
 import com.louis.app.cavity.ui.stepper.Step
 import com.louis.app.cavity.util.ColorUtil
 import com.louis.app.cavity.util.hideKeyboard
-import com.louis.app.cavity.util.Event
 import com.louis.app.cavity.util.prepareWindowInsets
 import com.louis.app.cavity.util.setVisible
 import com.louis.app.cavity.util.showKeyboard
+import kotlinx.coroutines.launch
 
 class FragmentInquireReviews : Step(R.layout.fragment_inquire_review) {
     private lateinit var reviewManager: ReviewManager
     private var _binding: FragmentInquireReviewBinding? = null
     private val binding get() = _binding!!
     private val addBottleViewModel: AddBottleViewModel by viewModels(
-        ownerProducer = { requireParentFragment() }
+        ownerProducer = { requireParentFragment() },
+        extrasProducer = { requireParentFragment().defaultViewModelCreationExtras },
+        factoryProducer = { AddBottleViewModel.Factory }
     )
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -66,30 +71,36 @@ class FragmentInquireReviews : Step(R.layout.fragment_inquire_review) {
             adapter = reviewAdapter
         }
 
-        reviewManager.fReviews.observe(viewLifecycleOwner) {
-            binding.emptyState.setVisible((it.isEmpty()))
-            reviewAdapter.submitList(it.toMutableList())
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                reviewManager.fReviews.collect { reviews ->
+                    binding.emptyState.setVisible(reviews.isEmpty())
+                    reviewAdapter.submitList(reviews)
+                }
+            }
         }
     }
 
     private fun observe() {
-        reviewManager.reviewDialogEvent.observe(viewLifecycleOwner) { event ->
-            event.getContentIfNotHandled()?.let { checkableReviews ->
-                val copy = checkableReviews.map { it.copy() }.toMutableList()
-                val names = checkableReviews.map { it.name }.toTypedArray()
-                val bool = checkableReviews.map { it.isChecked }.toBooleanArray()
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                reviewManager.reviewDialogEvent.collect { checkableReviews ->
+                    val copy = checkableReviews.map { it.copy() }.toMutableList()
+                    val names = checkableReviews.map { it.name }.toTypedArray()
+                    val bool = checkableReviews.map { it.isChecked }.toBooleanArray()
 
-                LifecycleMaterialDialogBuilder(requireContext(), viewLifecycleOwner)
-                    .setTitle(R.string.select_reviews)
-                    .setMultiChoiceItems(names, bool) { _, pos, checked ->
-                        copy[pos].isChecked = checked
-                    }
-                    .setNegativeButton(R.string.cancel) { _, _ ->
-                    }
-                    .setPositiveButton(R.string.submit) { _, _ ->
-                        reviewManager.submitCheckedReviews(copy)
-                    }
-                    .show()
+                    LifecycleMaterialDialogBuilder(requireContext(), viewLifecycleOwner)
+                        .setTitle(R.string.select_reviews)
+                        .setMultiChoiceItems(names, bool) { _, pos, checked ->
+                            copy[pos].isChecked = checked
+                        }
+                        .setNegativeButton(R.string.cancel) { _, _ ->
+                        }
+                        .setPositiveButton(R.string.submit) { _, _ ->
+                            reviewManager.submitCheckedReviews(copy)
+                        }
+                        .show()
+                }
             }
         }
     }
@@ -132,6 +143,7 @@ class FragmentInquireReviews : Step(R.layout.fragment_inquire_review) {
     }
 
     override fun onDestroyView() {
+        binding.reviewList.adapter = null
         super.onDestroyView()
         _binding = null
     }

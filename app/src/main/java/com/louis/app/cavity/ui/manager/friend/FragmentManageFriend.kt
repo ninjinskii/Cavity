@@ -34,7 +34,9 @@ class FragmentManageFriend : Fragment(R.layout.fragment_manage_base) {
     private var _binding: FragmentManageBaseBinding? = null
     private val binding get() = _binding!!
     private val managerViewModel: ManagerViewModel by viewModels(
-        ownerProducer = { requireParentFragment() }
+        ownerProducer = { requireParentFragment() },
+        extrasProducer = { requireParentFragment().defaultViewModelCreationExtras },
+        factoryProducer = { ManagerViewModel.Factory }
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -135,7 +137,7 @@ class FragmentManageFriend : Fragment(R.layout.fragment_manage_base) {
     }
 
     private fun onChangeImage(friend: Friend) {
-        managerViewModel.friendPickingImage = friend
+        managerViewModel.selectFriendImage(friend)
 
         try {
             pickImage.launch(arrayOf("image/*"))

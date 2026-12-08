@@ -24,7 +24,7 @@ class FragmentImportFiles : Fragment(R.layout.fragment_import_files) {
     private lateinit var pickFiles: ActivityResultLauncher<Array<String>>
     private var _binding: FragmentImportFilesBinding? = null
     private val binding get() = _binding!!
-    private val fileImportViewModel: FileImportViewModel by viewModels()
+    private val fileImportViewModel: FileImportViewModel by viewModels { FileImportViewModel.Factory }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

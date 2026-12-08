@@ -9,7 +9,6 @@ import androidx.core.view.doOnPreDraw
 import androidx.core.view.updateMargins
 import androidx.core.view.updatePadding
 import androidx.fragment.app.Fragment
-import androidx.fragment.app.activityViewModels
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -27,8 +26,7 @@ class FragmentManager : Fragment(R.layout.fragment_manager) {
     private lateinit var simpleInputDialog: SimpleInputDialog
     private var _binding: FragmentManagerBinding? = null
     private val binding get() = _binding!!
-    private val managerViewModel: ManagerViewModel by viewModels()
-    private val addItemViewModel: AddItemViewModel by activityViewModels()
+    private val managerViewModel: ManagerViewModel by viewModels { ManagerViewModel.Factory }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
@@ -110,7 +108,7 @@ class FragmentManager : Fragment(R.layout.fragment_manager) {
             title = R.string.add_county,
             hint = R.string.county
         ) {
-            addItemViewModel.insertCounty(it.trim())
+            managerViewModel.createCounty(it)
         }
 
         simpleInputDialog.show(dialogResources)
@@ -122,7 +120,7 @@ class FragmentManager : Fragment(R.layout.fragment_manager) {
             hint = R.string.grape_name,
             icon = R.drawable.ic_grape
         ) {
-            addItemViewModel.insertGrape(it)
+            managerViewModel.createGrape(it)
         }
 
         simpleInputDialog.show(dialogResources)
@@ -139,7 +137,7 @@ class FragmentManager : Fragment(R.layout.fragment_manager) {
                 val name = dialogBinding.contestName.text.toString().trim()
                 val type = getReviewType(dialogBinding.rbGroupType.checkedButtonId)
 
-                addItemViewModel.insertReview(name, type)
+                managerViewModel.createReview(name, type)
             }
             .setView(dialogBinding.root)
             .setOnDismissListener { dialogBinding.root.hideKeyboard() }
@@ -155,7 +153,7 @@ class FragmentManager : Fragment(R.layout.fragment_manager) {
             hint = R.string.add_friend_label,
             icon = R.drawable.ic_person,
         ) {
-            addItemViewModel.insertFriend(it)
+            managerViewModel.createFriend(it)
         }
 
         SimpleInputDialog(requireContext(), layoutInflater, viewLifecycleOwner)

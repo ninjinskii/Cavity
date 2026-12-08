@@ -28,7 +28,7 @@ import com.louis.app.cavity.util.setupNavigation
 class FragmentTastings : Fragment(R.layout.fragment_tastings) {
     private var _binding: FragmentTastingsBinding? = null
     private val binding get() = _binding!!
-    private val tastingViewModel: TastingViewModel by activityViewModels()
+    private val tastingViewModel: TastingViewModel by activityViewModels { TastingViewModel.Factory }
     private lateinit var tastingAdapter: TastingRecyclerAdapter
     private val friendViewPool = RecyclerView.RecycledViewPool().apply {
         setMaxRecycledViews(R.layout.chip_friend, 8)
@@ -87,7 +87,7 @@ class FragmentTastings : Fragment(R.layout.fragment_tastings) {
 
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                tastingViewModel.state.collect { state ->
+                tastingViewModel.uiState.collect { state ->
                     binding.emptyState.setVisible(state.undoneTastings.isEmpty())
                     tastingAdapter.submitList(state.undoneTastings)
                     TastingAlarmScheduler.setIsBootCompletedReceiverEnabled(

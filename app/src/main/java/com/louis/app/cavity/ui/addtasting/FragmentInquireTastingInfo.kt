@@ -9,7 +9,6 @@ import androidx.annotation.RequiresApi
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updateMargins
 import androidx.core.view.updatePadding
-import androidx.fragment.app.activityViewModels
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -21,7 +20,6 @@ import com.louis.app.cavity.ui.addtasting.AddTastingEvent
 import com.louis.app.cavity.ui.DatePicker
 import com.louis.app.cavity.ui.SimpleInputDialog
 import com.louis.app.cavity.ui.SnackbarProvider
-import com.louis.app.cavity.ui.manager.AddItemViewModel
 import com.louis.app.cavity.ui.stepper.Step
 import com.louis.app.cavity.ui.widget.friendpicker.FriendPickerBottomSheet
 import com.louis.app.cavity.ui.widget.friendpicker.FriendPickerView
@@ -37,12 +35,15 @@ class FragmentInquireTastingInfo : Step(R.layout.fragment_inquire_tasting_info) 
     private lateinit var permissionChecker: PermissionChecker
     private var _binding: FragmentInquireTastingInfoBinding? = null
     private val binding get() = _binding!!
-    private val addItemViewModel: AddItemViewModel by activityViewModels()
     private val addTastingViewModel: AddTastingViewModel by viewModels(
-        ownerProducer = { requireParentFragment() }
+        ownerProducer = { requireParentFragment() },
+        extrasProducer = { requireParentFragment().defaultViewModelCreationExtras },
+        factoryProducer = { AddTastingViewModel.Factory }
     )
     private val friendPickerViewModel: FriendPickerViewModel by viewModels(
-        ownerProducer = { requireParentFragment() }
+        ownerProducer = { requireParentFragment() },
+        extrasProducer = { requireParentFragment().defaultViewModelCreationExtras },
+        factoryProducer = { FriendPickerViewModel.Factory }
     )
 
     private lateinit var datePicker: DatePicker
@@ -105,7 +106,7 @@ class FragmentInquireTastingInfo : Step(R.layout.fragment_inquire_tasting_info) 
             associatedTextLayout = binding.dateLayout,
             title = getString(R.string.tasting_date),
             clearable = false,
-            defaultDate = System.currentTimeMillis()
+            defaultDate = addTastingViewModel.tastingDate
         ).apply {
             onDateChangedListener = { addTastingViewModel.tastingDate = it }
         }
@@ -124,9 +125,8 @@ class FragmentInquireTastingInfo : Step(R.layout.fragment_inquire_tasting_info) 
                     }
                 }
                 launch {
-                    friendPickerViewModel.state.collect { state ->
-                        binding.friendPicker.setFriends(state.pickableFriends.map { it.friend })
-                        binding.friendPicker.setSelectedFriends(state.selectedFriends.toMutableList())
+                    friendPickerViewModel.selectedFriends.collect { friends ->
+                        binding.friendPicker.setSelectedFriends(friends)
                     }
                 }
             }
@@ -166,7 +166,7 @@ class FragmentInquireTastingInfo : Step(R.layout.fragment_inquire_tasting_info) 
             hint = R.string.add_friend_label,
             icon = R.drawable.ic_person,
         ) {
-            addItemViewModel.insertFriend(it)
+            addTastingViewModel.createFriend(it)
         }
 
         SimpleInputDialog(requireContext(), layoutInflater, viewLifecycleOwner)

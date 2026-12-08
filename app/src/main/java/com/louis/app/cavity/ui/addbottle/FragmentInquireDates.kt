@@ -34,7 +34,9 @@ class FragmentInquireDates : Step(R.layout.fragment_inquire_dates) {
     private val binding get() = _binding!!
     private val settingsViewModel: SettingsViewModel by activityViewModels { SettingsViewModel.Factory }
     private val addBottleViewModel: AddBottleViewModel by viewModels(
-        ownerProducer = { requireParentFragment() }
+        ownerProducer = { requireParentFragment() },
+        extrasProducer = { requireParentFragment().defaultViewModelCreationExtras },
+        factoryProducer = { AddBottleViewModel.Factory }
     )
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -132,8 +134,8 @@ class FragmentInquireDates : Step(R.layout.fragment_inquire_dates) {
     private fun observe() {
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                addBottleViewModel.state.collect { state ->
-                    if (state.editedBottle != null) updateFields(state.editedBottle)
+                addBottleViewModel.editedBottle.collect { bottle ->
+                    bottle?.let(::updateFields)
                 }
             }
         }

@@ -34,7 +34,9 @@ class FragmentTastingOverview : Fragment(R.layout.fragment_tasting_overview) {
     private lateinit var tastingOverviewAdapter: BottleActionAdapter
     private var _binding: FragmentTastingOverviewBinding? = null
     private val binding get() = _binding!!
-    private val tastingOverviewViewModel: TastingOverviewViewModel by viewModels()
+    private val tastingOverviewViewModel: TastingOverviewViewModel by viewModels {
+        TastingOverviewViewModel.Factory
+    }
     private val args: FragmentTastingOverviewArgs by navArgs()
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -49,8 +51,6 @@ class FragmentTastingOverview : Fragment(R.layout.fragment_tasting_overview) {
         snackbarProvider = activity as SnackbarProvider
 
         setupNavigation(binding.appBar.toolbar)
-        tastingOverviewViewModel.start(args.tastingId)
-
         applyInsets()
         initRecyclerView()
         observe()
@@ -120,9 +120,9 @@ class FragmentTastingOverview : Fragment(R.layout.fragment_tasting_overview) {
 
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                tastingOverviewViewModel.state.collect {
-                    binding.emptyState.setVisible(it.bottles.isEmpty())
-                    tastingOverviewAdapter.submitList(it.bottles)
+                tastingOverviewViewModel.bottles.collect { bottles ->
+                    binding.emptyState.setVisible(bottles.isEmpty())
+                    tastingOverviewAdapter.submitList(bottles)
                 }
             }
         }

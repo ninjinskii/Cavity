@@ -35,7 +35,6 @@ import com.louis.app.cavity.ui.navigation.navigate
 import com.louis.app.cavity.ui.navigation.fragmentResultListener
 import com.louis.app.cavity.util.*
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 
 class FragmentHome : Fragment(R.layout.fragment_home), FragmentWinesParent {
@@ -84,26 +83,13 @@ class FragmentHome : Fragment(R.layout.fragment_home), FragmentWinesParent {
         setupScrollableTab()
         setViewPagerOrientation()
         setListeners()
+        observeUi()
+    }
 
-        viewLifecycleOwner.lifecycleScope.launch {
-            homeViewModel.state.collect {
-                it.countyToScroll?.let { countyId ->
-                    setCurrentCounty(countyId)
-                    homeViewModel.acknowledgeCountyScroll()
-                }
-
-                binding.update(it)
-            }
-        }
-
-        viewLifecycleOwner.lifecycleScope.launch {
-            combine(homeViewModel.state, homeViewModel.pendingWineChange) { _, change -> change }
-                .filterNotNull()
-                .collect { change ->
-                    binding.viewPager.post { setCurrentCounty(change.countyId) }
-                }
-        }
-
+    private fun observeUi() {
+        // A postponed enter transition can keep the view below STARTED. Observe its completion
+        // as soon as the view exists so the screen cannot remain stuck waiting for a lifecycle
+        // change (rotation or background/foreground cycle).
         viewLifecycleOwner.lifecycleScope.launch {
             homeViewModel.transitionReady.collect { ready ->
                 if (ready) {
@@ -115,9 +101,40 @@ class FragmentHome : Fragment(R.layout.fragment_home), FragmentWinesParent {
 
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                homeViewModel.event.collect {
-                    when (it) {
-                        is HomeEvent.Navigation -> navigate(it.appRoute, pendingSharedElement)
+                launch {
+                    // Keep the pending change until its county exists in the pager.
+                    combine(
+                        homeViewModel.uiState,
+                        homeViewModel.pendingWineChange
+                    ) { state, wineChange -> state to wineChange }
+                        .collect { (state, wineChange) ->
+                            binding.update(state)
+
+                            state.countyToScroll?.let { countyId ->
+                                binding.viewPager.post {
+                                    if (setCurrentCounty(countyId)) {
+                                        homeViewModel.acknowledgeCountyScroll()
+                                    }
+                                }
+                            }
+
+                            wineChange
+                                ?.takeIf { change ->
+                                    state.nonEmptyCounties.any { it.id == change.countyId }
+                                }
+                                ?.let { change ->
+                                    binding.viewPager.post {
+                                        setCurrentCounty(change.countyId)
+                                    }
+                                }
+                        }
+                }
+
+                launch {
+                    homeViewModel.event.collect { event ->
+                        when (event) {
+                            is HomeEvent.Navigation -> navigate(event.appRoute, pendingSharedElement)
+                        }
                     }
                 }
             }
@@ -252,7 +269,7 @@ class FragmentHome : Fragment(R.layout.fragment_home), FragmentWinesParent {
 
         val clearText = getString(R.string.all)
         val locations = listOf(clearText) + state.storageLocations
-        if (state.showStorageDialog) {
+        if (state.storageLocations.isNotEmpty()) {
             appBar.toolbar.setOnTitleClickListener { showStorageLocationDialog(locations) }
         }
     }
@@ -334,12 +351,15 @@ class FragmentHome : Fragment(R.layout.fragment_home), FragmentWinesParent {
         homeViewModel.clearObservedCounty()
     }
 
-    private fun setCurrentCounty(countyId: Long) {
-        val position = (_binding?.viewPager?.adapter as? WinesPagerAdapter)?.getPosition(countyId)
+    private fun setCurrentCounty(countyId: Long): Boolean {
+        val position = (_binding?.viewPager?.adapter as? WinesPagerAdapter)
+            ?.getPosition(countyId)
+            ?: return false
 
-        if (position != -1) {
-            _binding?.viewPager?.currentItem = position ?: return
-        }
+        if (position < 0) return false
+
+        _binding?.viewPager?.currentItem = position
+        return true
     }
 
     private fun updateToolbarTitle(title: String) {

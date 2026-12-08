@@ -1,8 +1,16 @@
 package com.louis.app.cavity.ui.addbottle.viewmodel
 
+import android.os.Parcelable
 import com.louis.app.cavity.db.dao.FReviewAndReview
+import kotlinx.parcelize.Parcelize
 
-data class FReviewUiModel(val reviewId: Long, val name: String, var type: Int, var value: Int) {
+@Parcelize
+data class FReviewUiModel(
+    val reviewId: Long,
+    val name: String,
+    val type: Int,
+    val value: Int
+) : Parcelable {
     companion object {
         fun fromFReview(fReview: FReviewAndReview): FReviewUiModel {
             return FReviewUiModel(

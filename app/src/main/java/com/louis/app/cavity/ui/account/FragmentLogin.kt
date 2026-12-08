@@ -76,7 +76,7 @@ class FragmentLogin : Fragment(R.layout.fragment_login) {
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
-                    loginViewModel.state.collect { state ->
+                    loginViewModel.uiState.collect { state ->
                         binding.update(state)
                     }
                 }

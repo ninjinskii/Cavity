@@ -218,7 +218,6 @@ class FragmentCamera : Fragment(R.layout.fragment_camera) {
                         is SettingsEvent.WindowFocusChanged -> {
                             if (event.hasFocus) startCamera() else stopCamera()
                         }
-                        else -> Unit
                     }
                 }
             }

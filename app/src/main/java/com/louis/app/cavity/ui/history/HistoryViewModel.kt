@@ -3,7 +3,13 @@ package com.louis.app.cavity.ui.history
 import android.app.Application
 import androidx.annotation.IdRes
 import androidx.annotation.StringRes
-import androidx.lifecycle.*
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.paging.*
 import com.louis.app.cavity.R
 import com.louis.app.cavity.db.dao.BoundedHistoryEntry
@@ -11,16 +17,17 @@ import com.louis.app.cavity.domain.history.HistoryEntryType
 import com.louis.app.cavity.domain.history.isConsumption
 import com.louis.app.cavity.domain.repository.HistoryRepository
 import com.louis.app.cavity.model.HistoryEntry
-import com.louis.app.cavity.ui.BaseViewModel
 import com.louis.app.cavity.util.DateFormatter
 import com.louis.app.cavity.util.toBoolean
 import kotlinx.coroutines.Dispatchers.Default
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -29,33 +36,31 @@ sealed interface HistoryEvent {
     data class ShowDatePicker(val oldestEntryDate: Long) : HistoryEvent
 }
 
-data class HistoryUiState(
-    val selectedEntry: BoundedHistoryEntry? = null,
-    val filter: HistoryFilter = HistoryFilter.NoFilter
-)
+class HistoryViewModel(
+    app: Application,
+    private val historyRepository: HistoryRepository,
+    savedStateHandle: SavedStateHandle
+) : AndroidViewModel(app) {
+    private val _event = Channel<HistoryEvent>(Channel.BUFFERED)
+    val event = _event.receiveAsFlow()
 
-class HistoryViewModel(app: Application) : BaseViewModel<HistoryUiState, HistoryEvent>(app, HistoryUiState()) {
-    private val historyRepository = HistoryRepository.getInstance(app)
-
-    private val _filter = MutableStateFlow<HistoryFilter>(HistoryFilter.NoFilter)
+    private val _filter = MutableStateFlow(
+        externalFilter(
+            wineId = savedStateHandle[WINE_ID_KEY] ?: -1L,
+            bottleId = savedStateHandle[BOTTLE_ID_KEY] ?: -1L,
+            tastingLog = savedStateHandle[TASTING_LOG_KEY] ?: false
+        )
+    )
     val filterFlow: StateFlow<HistoryFilter> = _filter.asStateFlow()
+
+    private val _selectedEntry = MutableStateFlow<BoundedHistoryEntry?>(null)
+    val selectedEntry: StateFlow<BoundedHistoryEntry?> = _selectedEntry.asStateFlow()
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val entries = _filter.flatMapLatest {
         historyRepository.getPagedEntriesFilteredBy(it)
     }
         .cachedIn(viewModelScope)
-
-    fun applyExternalFilters(wineId: Long, bottleId: Long, tastingLog: Boolean) {
-        val filter = when {
-            tastingLog && wineId > 0 -> HistoryFilter.TastingLog(wineId)
-            wineId > 0 -> HistoryFilter.WineFilter(wineId)
-            bottleId > 0 -> HistoryFilter.BottleFilter(bottleId)
-            else -> HistoryFilter.NoFilter
-        }
-
-        setFilter(filter)
-    }
 
     fun requestScrollToDate(timestamp: Long) {
         viewModelScope.launch(IO) {
@@ -107,16 +112,12 @@ class HistoryViewModel(app: Application) : BaseViewModel<HistoryUiState, History
     }
 
     fun setFilter(filter: HistoryFilter) {
-        if (viewState.selectedEntry != null) {
-            viewState = viewState.copy(selectedEntry = null)
-        }
-
-        this._filter.value = filter
-        viewState = viewState.copy(filter = filter)
+        _selectedEntry.value = null
+        _filter.value = filter
     }
 
     fun setSelectedHistoryEntry(entry: BoundedHistoryEntry?) {
-        viewState = viewState.copy(selectedEntry = entry)
+        _selectedEntry.value = entry
     }
 
     fun updateHistoryEntry(entry: HistoryEntry) {
@@ -144,6 +145,38 @@ class HistoryViewModel(app: Application) : BaseViewModel<HistoryUiState, History
             is HistoryFilter.WineFilter -> source // No support for wines
             is HistoryFilter.TastingLog -> source // No support for wines
             is HistoryFilter.NoFilter -> source
+        }
+    }
+
+    private fun emitEvent(event: HistoryEvent) {
+        _event.trySend(event)
+    }
+
+    companion object {
+        private const val WINE_ID_KEY = "wineId"
+        private const val BOTTLE_ID_KEY = "bottleId"
+        private const val TASTING_LOG_KEY = "tastingLog"
+
+        private fun externalFilter(
+            wineId: Long,
+            bottleId: Long,
+            tastingLog: Boolean
+        ): HistoryFilter = when {
+            tastingLog && wineId > 0 -> HistoryFilter.TastingLog(wineId)
+            wineId > 0 -> HistoryFilter.WineFilter(wineId)
+            bottleId > 0 -> HistoryFilter.BottleFilter(bottleId)
+            else -> HistoryFilter.NoFilter
+        }
+
+        val Factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                HistoryViewModel(
+                    app = app,
+                    historyRepository = HistoryRepository.getInstance(app),
+                    savedStateHandle = createSavedStateHandle()
+                )
+            }
         }
     }
 }

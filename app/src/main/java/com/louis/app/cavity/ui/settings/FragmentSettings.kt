@@ -10,10 +10,6 @@ import androidx.core.view.children
 import androidx.core.view.updatePadding
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.launch
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.slider.Slider
 import com.louis.app.cavity.BuildConfig
@@ -40,7 +36,6 @@ class FragmentSettings : Fragment(R.layout.fragment_settings) {
         setupNavigation(binding.appBar.toolbar)
 
         applyInsets()
-        observe()
         setListeners()
         setupSliderFormatter()
         setupCurrencyButtons()
@@ -56,26 +51,6 @@ class FragmentSettings : Fragment(R.layout.fragment_settings) {
         binding.appVersion.prepareWindowInsets(false) { view, _, _, _, right, bottom ->
             view.updatePadding(right = right, bottom = bottom)
             WindowInsetsCompat.CONSUMED
-        }
-    }
-
-    private fun observe() {
-        viewLifecycleOwner.lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                launch {
-                    settingsViewModel.event.collect { event ->
-                        when (event) {
-                            is SettingsEvent.UserFeedback -> binding.coordinator.showSnackbar(event.resId)
-                            is SettingsEvent.WindowFocusChanged -> Unit // handled in FragmentCamera
-                        }
-                    }
-                }
-                launch {
-                    settingsViewModel.state.collect { state ->
-                        binding.progressBar.setVisible(state.isLoading)
-                    }
-                }
-            }
         }
     }
 

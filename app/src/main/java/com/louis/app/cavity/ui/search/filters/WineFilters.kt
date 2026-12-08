@@ -95,6 +95,13 @@ class FilterSelected : WineFilter {
     override fun meetFilters(boundedBottle: List<BoundedBottle>): List<BoundedBottle> {
         return boundedBottle.filter { it.bottle.selected }
     }
+
+    override fun meetFilters(
+        boundedBottle: List<BoundedBottle>,
+        context: WineFilterContext
+    ): List<BoundedBottle> {
+        return boundedBottle.filter { it.bottle.id in context.selectedBottleIds }
+    }
 }
 
 class FilterConsumed(private val consumed: Boolean) : WineFilter {

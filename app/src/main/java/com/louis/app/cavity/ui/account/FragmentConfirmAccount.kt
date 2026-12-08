@@ -53,7 +53,7 @@ class FragmentConfirmAccount : Fragment(R.layout.fragment_confirm_account) {
                     }
                 }
                 launch {
-                    loginViewModel.state.collect { state ->
+                    loginViewModel.uiState.collect { state ->
                         binding.progressBar.setVisible(state.isLoading, invisible = true)
                     }
                 }

@@ -32,7 +32,9 @@ class FragmentImportExport : Fragment(R.layout.fragment_import_export) {
     private var _binding: FragmentImportExportBinding? = null
     private val binding get() = _binding!!
     private val loginViewModel: LoginViewModel by activityViewModels { LoginViewModel.Factory }
-    private val importExportViewModel: ImportExportViewModel by activityViewModels()
+    private val importExportViewModel: ImportExportViewModel by activityViewModels {
+        ImportExportViewModel.Factory
+    }
     private val args: FragmentImportExportArgs by navArgs()
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -111,7 +113,7 @@ class FragmentImportExport : Fragment(R.layout.fragment_import_export) {
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
-                    loginViewModel.state.collect { loginState ->
+                    loginViewModel.uiState.collect { loginState ->
                         val account = loginState.account
                         if (account == null) {
                             navigate(ImportExportRoute.Login)
@@ -126,7 +128,7 @@ class FragmentImportExport : Fragment(R.layout.fragment_import_export) {
                     }
                 }
                 launch {
-                    importExportViewModel.state.collect { state ->
+                    importExportViewModel.uiState.collect { state ->
                         changeWarningVisibility(state.health)
                         binding.progressBar.setVisible(state.isLoading, invisible = true)
                         state.distantBottleCount?.let {

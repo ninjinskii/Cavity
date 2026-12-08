@@ -27,9 +27,6 @@ import androidx.core.view.marginTop
 import androidx.core.widget.NestedScrollView
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.fragment.app.Fragment
-import androidx.lifecycle.LiveData
-import androidx.lifecycle.MediatorLiveData
-import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.SavedStateHandle
 import androidx.navigation.fragment.findNavController
 import androidx.navigation.ui.setupWithNavController
@@ -183,24 +180,6 @@ fun <T> ChipGroup.collectAs() = checkedChipIds.map {
 @Suppress("UNCHECKED_CAST")
 fun <T> ChipGroup.collectAsSingle() =
     findViewById<Chip>(checkedChipId)?.getTag(R.string.tag_chip_id) as T?
-
-// LiveData
-fun <T> MutableLiveData<Event<T>>.postOnce(value: T) {
-    this.postValue(Event(value))
-}
-
-operator fun <T> MutableLiveData<MutableList<T>>.plusAssign(item: T) {
-    val value = this.value ?: mutableListOf()
-    value.add(value.size, item)
-    this.value = value // notify observers
-}
-
-operator fun <T> MutableLiveData<MutableList<T>>.minusAssign(item: T) {
-    this.value?.let {
-        it.remove(item)
-        this.value = value // notify observers
-    }
-}
 
 // BottomSheet
 fun BottomSheetBehavior<ConstraintLayout>.isCollapsed() =

@@ -26,7 +26,9 @@ class FragmentInquireSchedule : Step(R.layout.fragment_inquire_schedule) {
     private var _binding: FragmentInquireScheduleBinding? = null
     private val binding get() = _binding!!
     private val addTastingViewModel: AddTastingViewModel by viewModels(
-        ownerProducer = { requireParentFragment() }
+        ownerProducer = { requireParentFragment() },
+        extrasProducer = { requireParentFragment().defaultViewModelCreationExtras },
+        factoryProducer = { AddTastingViewModel.Factory }
     )
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -56,7 +58,9 @@ class FragmentInquireSchedule : Step(R.layout.fragment_inquire_schedule) {
     }
 
     private fun initRecylerView() {
-        val tastingBottleAdapter = TastingBottleAdapter()
+        val tastingBottleAdapter = TastingBottleAdapter(
+            addTastingViewModel::onBottlePreparationChanged
+        )
         val space = requireContext().resources.getDimension(R.dimen.small_margin)
         val colCount = resources.getInteger(R.integer.grid_cols)
 
@@ -69,8 +73,8 @@ class FragmentInquireSchedule : Step(R.layout.fragment_inquire_schedule) {
 
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                addTastingViewModel.state.collect { state ->
-                    tastingBottleAdapter.submitList(state.tastingBottles)
+                addTastingViewModel.tastingBottles.collect { bottles ->
+                    tastingBottleAdapter.submitList(bottles)
                 }
             }
         }
@@ -134,7 +138,7 @@ class FragmentInquireSchedule : Step(R.layout.fragment_inquire_schedule) {
     }
 
     private fun needConfirmDialog(): Boolean {
-        return addTastingViewModel.state.value.tastingBottles.any { it.showOccupiedWarning }
+        return addTastingViewModel.tastingBottles.value.any { it.showOccupiedWarning }
     }
 
     override fun onDestroyView() {

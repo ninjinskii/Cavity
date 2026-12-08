@@ -12,12 +12,10 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnPreDraw
 import androidx.core.view.updatePadding
 import androidx.fragment.app.Fragment
-import androidx.fragment.app.activityViewModels
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.fragment.navArgs
 import com.bumptech.glide.Glide
-import com.google.android.material.chip.Chip
 import com.louis.app.cavity.R
 import com.louis.app.cavity.databinding.FragmentAddWineBinding
 import com.louis.app.cavity.model.County
@@ -25,7 +23,6 @@ import com.louis.app.cavity.model.WineColor
 import com.louis.app.cavity.ui.ActivityMain
 import com.louis.app.cavity.ui.ChipLoader
 import com.louis.app.cavity.ui.SimpleInputDialog
-import com.louis.app.cavity.ui.manager.AddItemViewModel
 import com.louis.app.cavity.util.*
 import androidx.core.net.toUri
 import androidx.core.widget.doAfterTextChanged
@@ -37,16 +34,16 @@ import com.louis.app.cavity.ui.navigation.navigateUp
 import com.louis.app.cavity.ui.navigation.fragmentResultListener
 import com.louis.app.cavity.ui.navigation.navigate
 import com.louis.app.cavity.ui.navigation.putFragmentResult
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.parcelize.Parcelize
 
 class FragmentAddWine : Fragment(R.layout.fragment_add_wine) {
     private lateinit var pickImage: ActivityResultLauncher<Array<String>>
     private var _binding: FragmentAddWineBinding? = null
     private val binding get() = _binding!!
-    private val addItemViewModel: AddItemViewModel by activityViewModels()
     private val addWineViewModel: AddWineViewModel by viewModels { AddWineViewModel.Factory }
     private val args: FragmentAddWineArgs by navArgs()
     private lateinit var namingAdapter: ArrayAdapter<String>
@@ -77,26 +74,12 @@ class FragmentAddWine : Fragment(R.layout.fragment_add_wine) {
             binding.appBar.toolbar.title = getString(R.string.edit_wine_title)
         }
 
-        viewLifecycleOwner.lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                addWineViewModel.event.collect {
-                    when (it) {
-                        is AddWineEvent.WineSaved -> {
-                            val result = Result(it.wine.id, it.wine.countyId)
-                            putFragmentResult(ADD_WINE_RESULT_KEY, result)
-                            navigateUp()
-                        }
-                    }
-                }
-            }
-        }
-
         applyInsets()
         listenForCameraResult()
         setupDropdown()
         setListeners()
         setFormListeners()
-        observeState()
+        observeUi()
     }
 
     private fun applyInsets() {
@@ -124,37 +107,48 @@ class FragmentAddWine : Fragment(R.layout.fragment_add_wine) {
         binding.naming.setAdapter(namingAdapter)
     }
 
-    private fun observeState() {
+    private fun observeUi() {
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
-                    addWineViewModel.state
-                        .map { it.counties to it.form.selectedCountyId }
-                        .distinctUntilChanged()
+                    addWineViewModel.event.collect(::handleEvent)
+                }
+                launch {
+                    combine(
+                        addWineViewModel.counties,
+                        addWineViewModel.form
+                            .map { it.selectedCountyId }
+                            .distinctUntilChanged()
+                    ) { counties, selectedCountyId -> counties to selectedCountyId }
                         .collect { (counties, selectedCountyId) ->
                             renderCounties(counties, selectedCountyId)
                         }
                 }
                 launch {
-                    addWineViewModel.state
-                        .map { state: AddWineUiState -> state.namings }
-                        .distinctUntilChanged()
-                        .collect(::renderNamings)
+                    addWineViewModel.namings.collect(::renderNamings)
                 }
                 launch {
-                    addWineViewModel.state
-                        .map { formState ->
-                            formState.form.copy(selectedCountyId = null, imagePath = "")
-                        }
+                    addWineViewModel.form
+                        .map { it.copy(selectedCountyId = null, imagePath = "") }
                         .distinctUntilChanged()
                         .collect(::renderForm)
                 }
                 launch {
-                    addWineViewModel.state
-                        .map { it.form.imagePath }
+                    addWineViewModel.form
+                        .map { it.imagePath }
                         .distinctUntilChanged()
                         .collect(::loadImage)
                 }
+            }
+        }
+    }
+
+    private fun handleEvent(event: AddWineEvent) {
+        when (event) {
+            is AddWineEvent.WineSaved -> {
+                val result = Result(event.wine.id, event.wine.countyId)
+                putFragmentResult(ADD_WINE_RESULT_KEY, result)
+                navigateUp()
             }
         }
     }
@@ -247,7 +241,7 @@ class FragmentAddWine : Fragment(R.layout.fragment_add_wine) {
             title = R.string.add_county,
             hint = R.string.county
         ) {
-            addItemViewModel.insertCounty(it.trim())
+            addWineViewModel.createCounty(it)
         }
 
         SimpleInputDialog(requireContext(), layoutInflater, viewLifecycleOwner)

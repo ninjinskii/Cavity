@@ -17,7 +17,6 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.fragment.findNavController
 import kotlinx.coroutines.launch
-import androidx.navigation.fragment.navArgs
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.bumptech.glide.Glide
@@ -49,8 +48,7 @@ class FragmentHistory : Fragment(R.layout.fragment_history) {
     private var bottomSheetBehavior: BottomSheetBehavior<ConstraintLayout>? = null
     private var _binding: FragmentHistoryBinding? = null
     private val binding get() = _binding!!
-    private val historyViewModel: HistoryViewModel by viewModels()
-    private val args: FragmentHistoryArgs by navArgs()
+    private val historyViewModel: HistoryViewModel by viewModels { HistoryViewModel.Factory }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
@@ -67,11 +65,6 @@ class FragmentHistory : Fragment(R.layout.fragment_history) {
             state = BottomSheetBehavior.STATE_HIDDEN
             isHideable = true
             isFitToContents = true
-        }
-
-        // Don't reapply external filters on configuration change
-        if (savedInstanceState == null) {
-            historyViewModel.applyExternalFilters(args.wineId, args.bottleId, args.tastingLog)
         }
 
         applyInsets()
@@ -180,10 +173,10 @@ class FragmentHistory : Fragment(R.layout.fragment_history) {
                     }
                 }
                 launch {
-                    historyViewModel.state.collect { state ->
-                        bindBottomSheet(state.selectedEntry)
-
-                        val filter = state.filter
+                    historyViewModel.selectedEntry.collect(::bindBottomSheet)
+                }
+                launch {
+                    historyViewModel.filterFlow.collect { filter ->
                         val externalFilterEnabled =
                             filter !is HistoryFilter.NoFilter && filter !is HistoryFilter.TypeFilter
 
@@ -217,7 +210,7 @@ class FragmentHistory : Fragment(R.layout.fragment_history) {
         }
 
         binding.bottleDetails.buttonShowBottle.setOnClickListener {
-            historyViewModel.state.value.selectedEntry?.let {
+            historyViewModel.selectedEntry.value?.let {
                 val (bottle, wine) = it.bottleAndWine
                 val action = FragmentHistoryDirections.historyToBottle(wine.id, bottle.id)
 

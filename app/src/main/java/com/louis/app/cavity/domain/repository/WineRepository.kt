@@ -44,7 +44,8 @@ class WineRepository private constructor(app: Application) : Repository(app) {
 
     fun getWinesWithBottlesByCounty(countyId: Long) = wineDao.getWinesWithBottlesByCounty(countyId)
 
-    fun getWinesWithBottlesByCountyFlow(countyId: Long) = wineDao.getWinesWithBottlesByCountyFlow(countyId)
+    fun getWinesWithBottlesByCountyFlow(countyId: Long, storageLocation: String?) =
+        wineDao.getWinesWithBottlesByCountyFlow(countyId, storageLocation)
 
     suspend fun deleteAllWines() = wineDao.deleteAll()
 }

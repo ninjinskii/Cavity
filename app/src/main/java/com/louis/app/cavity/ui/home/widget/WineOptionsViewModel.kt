@@ -1,6 +1,7 @@
 package com.louis.app.cavity.ui.home.widget
 
 import android.app.Application
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.createSavedStateHandle
@@ -15,52 +16,30 @@ import com.louis.app.cavity.domain.error.ErrorReporterFactory
 import com.louis.app.cavity.domain.repository.BottleRepository
 import com.louis.app.cavity.domain.repository.WineRepository
 import com.louis.app.cavity.model.Wine
-import com.louis.app.cavity.ui.BaseViewModel
 import com.louis.app.cavity.ui.UiEvent
 import com.louis.app.cavity.ui.UiEventManager
 import kotlinx.coroutines.Dispatchers.IO
-import kotlinx.coroutines.flow.launchIn
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-
-data class WineOptionsState(val wine: Wine? = null)
 
 class WineOptionsViewModel(
     app: Application,
     private val removeWine: RemoveWineUseCase,
     wineRepository: WineRepository,
     savedStateHandle: SavedStateHandle
-) :
-    BaseViewModel<WineOptionsState, Nothing>(app, WineOptionsState()) {
+) : AndroidViewModel(app) {
 
     private val wineId: Long = checkNotNull(savedStateHandle["wineId"])
-    /*val stateFlow = listWineUseCase.getWine(wineId)
-        .map { WineOptionsState(it) }
-        .stateIn(
-            viewModelScope,
-            SharingStarted.WhileSubscribed(5000),
-            WineOptionsState()
-        )*/
 
-    init {
-        wineRepository.getWineByIdFlow(wineId)
-            .map { WineOptionsState(it) }
-            .onEach { viewState = it }
-            .launchIn(viewModelScope)
-
-        /*viewModelScope.launch(IO) {
-            listWineUseCase.getWine(wineId).collect { wine ->
-                stateFlow.update {
-                    it.copy(wine = wine)
-                }
-
-        }*/
-    }
+    val wine: StateFlow<Wine?> = wineRepository
+        .getWineByIdFlow(wineId)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     fun handleWineDeleteRequest() {
         viewModelScope.launch(IO) {
-            val result = removeWine(viewState.wine)
+            val result = removeWine(wine.value)
 
             when (result) {
                 is UseCaseResult.Success -> UiEventManager.send(UiEvent.Snackbar(R.string.wine_deleted))
@@ -70,11 +49,8 @@ class WineOptionsViewModel(
     }
 
     companion object {
-        // We can use a lambda right before "viewModelFactory" if we really need to provide an argument to the view model
-        // But fragment arguments can be retrieved in the saved state handle
         val Factory = viewModelFactory {
             initializer {
-                // We may be able to discard app usage if repositories are not singleton anymore
                 val app = checkNotNull(this[APPLICATION_KEY])
                 val errorReporter = ErrorReporterFactory.create(app)
                 val bottleRepository = BottleRepository.getInstance(app)

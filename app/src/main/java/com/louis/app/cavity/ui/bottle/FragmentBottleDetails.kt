@@ -52,8 +52,6 @@ import com.louis.app.cavity.domain.error.ErrorReporterFactory
 import com.louis.app.cavity.model.Tag
 import com.louis.app.cavity.ui.ChipLoader
 import com.louis.app.cavity.ui.SimpleInputDialog
-import com.louis.app.cavity.ui.manager.AddItemEvent
-import com.louis.app.cavity.ui.manager.AddItemViewModel
 import com.louis.app.cavity.ui.navigation.BottleDetailsRoute
 import com.louis.app.cavity.ui.navigation.navigate
 import com.louis.app.cavity.ui.navigation.navigateUp
@@ -65,9 +63,12 @@ class FragmentBottleDetails : Fragment(R.layout.fragment_bottle_details) {
     private var _binding: FragmentBottleDetailsBinding? = null
     private val binding get() = _binding!!
     private val settingsViewModel: SettingsViewModel by activityViewModels { SettingsViewModel.Factory }
-    private val bottleDetailsViewModel: BottleDetailsViewModel by viewModels()
-    private val addItemViewModel: AddItemViewModel by activityViewModels()
-    private val consumeGiftBottleViewModel: ConsumeGiftBottleViewModel by viewModels()
+    private val bottleDetailsViewModel: BottleDetailsViewModel by viewModels {
+        BottleDetailsViewModel.Factory
+    }
+    private val consumeGiftBottleViewModel: ConsumeGiftBottleViewModel by viewModels {
+        ConsumeGiftBottleViewModel.Factory
+    }
     private val args: FragmentBottleDetailsArgs by navArgs()
 
     private var hasRevealGrapeBar = false
@@ -393,14 +394,6 @@ class FragmentBottleDetails : Fragment(R.layout.fragment_bottle_details) {
                         }
                     }
                 }
-                launch {
-                    addItemViewModel.event.collect { event ->
-                        when (event) {
-                            is AddItemEvent.UserFeedback ->
-                                binding.coordinator.showSnackbar(event.resId)
-                        }
-                    }
-                }
             }
         }
     }
@@ -554,7 +547,7 @@ class FragmentBottleDetails : Fragment(R.layout.fragment_bottle_details) {
             hint = R.string.tag,
             icon = R.drawable.ic_tag
         ) {
-            addItemViewModel.updateTag(tag.copy(name = it))
+            bottleDetailsViewModel.updateTag(tag.copy(name = it))
         }
 
         SimpleInputDialog(requireContext(), layoutInflater, viewLifecycleOwner)

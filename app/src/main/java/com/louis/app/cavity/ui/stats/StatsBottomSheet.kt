@@ -34,7 +34,7 @@ class StatsBottomSheet : BottomSheetDialogFragment() {
 
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                cellarStatsViewModel.state.collect {
+                cellarStatsViewModel.uiState.collect {
                     binding.update(it)
                 }
             }
@@ -52,4 +52,3 @@ class StatsBottomSheet : BottomSheetDialogFragment() {
         _binding = null
     }
 }
-

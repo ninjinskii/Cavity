@@ -18,11 +18,14 @@ import com.louis.app.cavity.databinding.FragmentSheetListBinding
 import com.louis.app.cavity.ui.navigation.StatDetailsRoute
 import com.louis.app.cavity.ui.navigation.navigate
 import com.louis.app.cavity.ui.navigation.navigateUp
+import com.louis.app.cavity.ui.search.BottleListItem
 import com.louis.app.cavity.ui.search.BottleRecyclerAdapter
 import com.louis.app.cavity.util.prepareWindowInsets
 
 class FragmentStatsDetails : Fragment(R.layout.fragment_sheet_list) {
-    private val statsDetailsViewModel: StatsDetailsViewModel by viewModels()
+    private val statsDetailsViewModel: StatsDetailsViewModel by viewModels {
+        StatsDetailsViewModel.Factory
+    }
     private lateinit var bottlesAdapter: BottleRecyclerAdapter
     private var _binding: FragmentSheetListBinding? = null
     private val binding get() = _binding!!
@@ -33,8 +36,6 @@ class FragmentStatsDetails : Fragment(R.layout.fragment_sheet_list) {
 
         postponeEnterTransition()
         view.doOnPreDraw { startPostponedEnterTransition() }
-
-        statsDetailsViewModel.setBottlesIds(args.bottleIds.toList())
 
         _binding = FragmentSheetListBinding.bind(view)
 
@@ -75,8 +76,8 @@ class FragmentStatsDetails : Fragment(R.layout.fragment_sheet_list) {
 
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                statsDetailsViewModel.state.collect { state ->
-                    bottlesAdapter.submitList(state.bottles.toMutableList())
+                statsDetailsViewModel.bottles.collect { bottles ->
+                    bottlesAdapter.submitList(bottles.map(::BottleListItem))
                 }
             }
         }

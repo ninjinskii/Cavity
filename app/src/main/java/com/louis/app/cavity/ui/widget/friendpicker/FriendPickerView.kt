@@ -25,7 +25,6 @@ class FriendPickerView @JvmOverloads constructor(
     ChipGroup(context, attrs, defStyleAttr) {
 
     private var config: FriendPickerConfig? = null
-    private var friends: List<Friend> = emptyList()
     private var selectedFriends: Set<Friend> = emptySet()
 
     init {
@@ -36,10 +35,6 @@ class FriendPickerView @JvmOverloads constructor(
 
     fun setConfig(config: FriendPickerConfig) {
         this.config = config
-    }
-
-    fun setFriends(friends: List<Friend>) {
-        this.friends = friends
     }
 
     fun setSelectedFriends(friends: List<Friend>) {

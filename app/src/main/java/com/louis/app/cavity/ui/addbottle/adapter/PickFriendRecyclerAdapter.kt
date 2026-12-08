@@ -5,6 +5,7 @@ import android.graphics.drawable.Drawable
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.core.content.res.ResourcesCompat
+import androidx.core.view.isVisible
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
@@ -70,12 +71,11 @@ class PickFriendViewHolder(
         checkbox.setVisible(pickableFriend.checked)
 
         root.setOnClickListener {
-            pickableFriend.checked = !pickableFriend.checked
-            checkbox.setVisible(pickableFriend.checked)
-            onSingleItemSelected?.invoke(pickableFriend)
+            val checked = !checkbox.isVisible
+            checkbox.setVisible(checked)
+            onSingleItemSelected?.invoke(pickableFriend.copy(checked = checked))
         }
     }
 }
 
-data class PickableFriend(val friend: Friend, var checked: Boolean)
-
+data class PickableFriend(val friend: Friend, val checked: Boolean)

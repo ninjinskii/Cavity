@@ -67,10 +67,17 @@ interface WineDao {
         SELECT w.*, 
                (SELECT COUNT(*) 
                 FROM bottle b 
-                WHERE b.wine_id = w.id AND b.consumed = 0) AS remainingBottles
+                WHERE b.wine_id = w.id AND b.consumed = 0
+                  AND (:storageLocation IS NULL OR b.storage_location = :storageLocation)) AS remainingBottles
         FROM wine w
         WHERE w.county_id = :countyId
         AND w.hidden != 1
+        AND (:storageLocation IS NULL OR EXISTS (
+            SELECT 1 FROM bottle b
+            WHERE b.wine_id = w.id
+              AND b.consumed = 0
+              AND b.storage_location = :storageLocation
+        ))
         ORDER BY CASE w.color
             WHEN 'RED' THEN 0
             WHEN 'WHITE' THEN 1
@@ -78,7 +85,10 @@ interface WineDao {
             WHEN 'ROSE' THEN 3
         END, w.naming
     """)
-    fun getWinesWithBottlesByCountyFlow(countyId: Long): Flow<List<WineWithBottles>>
+    fun getWinesWithBottlesByCountyFlow(
+        countyId: Long,
+        storageLocation: String? = null
+    ): Flow<List<WineWithBottles>>
 
     @Query("DELETE FROM wine")
     suspend fun deleteAll()

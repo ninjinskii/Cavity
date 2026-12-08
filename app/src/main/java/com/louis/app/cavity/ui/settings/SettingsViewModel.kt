@@ -1,34 +1,30 @@
 package com.louis.app.cavity.ui.settings
 
 import android.app.Application
-import androidx.annotation.StringRes
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.louis.app.cavity.domain.repository.PrefsRepository
-import com.louis.app.cavity.ui.BaseViewModel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 sealed interface SettingsEvent {
-    data class UserFeedback(@param:StringRes val resId: Int) : SettingsEvent
     data class WindowFocusChanged(val hasFocus: Boolean) : SettingsEvent
 }
-
-data class SettingsState(
-    val isLoading: Boolean = false,
-    val skewBottle: Boolean = false,
-    val defaultCurrency: String = "€",
-    val templateSize: Float = 1f
-)
 
 class SettingsViewModel(
     app: Application,
     private val prefsRepository: PrefsRepository
-) :
-    BaseViewModel<SettingsState, SettingsEvent>(app, SettingsState()) {
+) : AndroidViewModel(app) {
+
+    private val _event = MutableSharedFlow<SettingsEvent>(extraBufferCapacity = 1)
+    val event: SharedFlow<SettingsEvent> = _event.asSharedFlow()
 
     val skewBottle = prefsRepository.skewBottle
     val defaultCurrency = prefsRepository.defaultCurrency
@@ -108,7 +104,7 @@ class SettingsViewModel(
     }
 
     fun notifyWindowFocusChanged(hasFocus: Boolean) {
-        emitEvent(SettingsEvent.WindowFocusChanged(hasFocus))
+        _event.tryEmit(SettingsEvent.WindowFocusChanged(hasFocus))
     }
 
     companion object {

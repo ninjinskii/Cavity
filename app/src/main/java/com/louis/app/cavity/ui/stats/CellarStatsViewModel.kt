@@ -1,17 +1,17 @@
 package com.louis.app.cavity.ui.stats
 
 import android.app.Application
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.louis.app.cavity.domain.repository.StatsRepository
-import com.louis.app.cavity.domain.stats.RoomStatsQueries
-import com.louis.app.cavity.ui.BaseViewModel
 import com.louis.app.cavity.util.join
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.launchIn
-import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.stateIn
 
 data class CellarStatsUiState(
     val totalPriceByCurrency: String = "",
@@ -21,24 +21,24 @@ data class CellarStatsUiState(
 
 class CellarStatsViewModel(
     app: Application, statsRepository: StatsRepository
-) :
-    BaseViewModel<CellarStatsUiState, Nothing>(app, CellarStatsUiState()) {
+) : AndroidViewModel(app) {
 
     val totalPriceByCurrency = statsRepository.getTotalPriceByCurrency()
     val totalConsumed = statsRepository.getTotalConsumedBottles()
     val totalStock = statsRepository.getTotalStockBottles()
 
-    init {
+    val uiState: StateFlow<CellarStatsUiState> =
         combine(totalPriceByCurrency, totalConsumed, totalStock) { prices, consumed, stock ->
             CellarStatsUiState(
                 totalPriceByCurrency = prices.join(),
                 totalConsumedBottles = consumed,
                 remainingBottles = stock
             )
-        }
-            .onEach { viewState = it }
-            .launchIn(viewModelScope)
-    }
+        }.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            CellarStatsUiState()
+        )
 
     companion object {
         val Factory = viewModelFactory {

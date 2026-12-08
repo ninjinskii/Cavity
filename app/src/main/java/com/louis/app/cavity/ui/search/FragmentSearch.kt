@@ -35,6 +35,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import kotlinx.coroutines.launch
 import androidx.recyclerview.widget.RecyclerView
+import kotlinx.coroutines.flow.map
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.chip.Chip
 import com.google.android.material.slider.RangeSlider
@@ -48,7 +49,6 @@ import com.louis.app.cavity.ui.DatePicker
 import com.louis.app.cavity.ui.LifecycleMaterialDialogBuilder
 import com.louis.app.cavity.ui.SimpleInputDialog
 import com.louis.app.cavity.ui.addtasting.AddTastingViewModel
-import com.louis.app.cavity.ui.manager.AddItemViewModel
 import com.louis.app.cavity.ui.navigation.SearchRoute
 import com.louis.app.cavity.ui.navigation.navigate
 import com.louis.app.cavity.ui.navigation.navigateUp
@@ -97,10 +97,11 @@ class FragmentSearch : Step(R.layout.fragment_search) {
     private val filtersBinding get() = _filtersBinding!!
 
     private val settingsViewModel: SettingsViewModel by activityViewModels { SettingsViewModel.Factory }
-    private val addItemViewModel: AddItemViewModel by activityViewModels()
-    private val searchViewModel: SearchViewModel by viewModels()
+    private val searchViewModel: SearchViewModel by viewModels { SearchViewModel.Factory }
     private val addTastingViewModel: AddTastingViewModel by viewModels(
-        ownerProducer = { requireParentFragment() }
+        ownerProducer = { requireParentFragment() },
+        extrasProducer = { requireParentFragment().defaultViewModelCreationExtras },
+        factoryProducer = { AddTastingViewModel.Factory }
     )
 
     private val recyclerViewDisabler = RecyclerViewDisabler { binding.toggleBackdrop.toggle() }
@@ -109,6 +110,7 @@ class FragmentSearch : Step(R.layout.fragment_search) {
     private val hideShadowAnim by lazy { loadHideShadowAnim() }
     private var isHeaderShadowDisplayed = false
     private var isPickMode = false
+    private var selectedBottleCount = 0
     private var insetBottom = 0
     private var datePickerBeyond: DatePicker? = null
     private var datePickerUntil: DatePicker? = null
@@ -269,6 +271,10 @@ class FragmentSearch : Step(R.layout.fragment_search) {
         val view = _binding?.filtersStub?.inflate() ?: return
         _filtersBinding = SearchFiltersBinding.bind(view)
 
+        if (isPickMode) {
+            updatePickModeSelectionCount(selectedBottleCount)
+        }
+
         filtersBinding.root.doOnLayout {
             setBottomSheetPeekHeight()
         }
@@ -303,6 +309,13 @@ class FragmentSearch : Step(R.layout.fragment_search) {
     private fun observe() {
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    searchViewModel.event.collect { event ->
+                        when (event) {
+                            is SearchEvent.UserFeedback -> binding.coordinator.showSnackbar(event.resId)
+                        }
+                    }
+                }
                 launch {
                     searchViewModel.getAllCounties().collect { counties ->
                         val chipGroupId = filtersBinding.countyChipGroup.id
@@ -387,15 +400,6 @@ class FragmentSearch : Step(R.layout.fragment_search) {
                             .emptyText(getString(R.string.empty_tag))
                             .build()
                             .go()
-                    }
-                }
-                if (isPickMode) {
-                    launch {
-                        addTastingViewModel.state.collect { state ->
-                            this@FragmentSearch.binding.buttonSubmit.isEnabled = state.selectedBottles.isNotEmpty()
-                            filtersBinding.chipSelected.text =
-                                resources.getString(R.string.selected_bottles, state.selectedBottles.size)
-                        }
                     }
                 }
             }
@@ -678,11 +682,29 @@ class FragmentSearch : Step(R.layout.fragment_search) {
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
-                    searchViewModel.results.collect {
-                        binding.emptyState.setVisible(it.isEmpty())
+                    val results = if (isPickMode) {
+                        searchViewModel.pickModeState(addTastingViewModel.selectedBottleIds)
+                    } else {
+                        searchViewModel.results.map { bottles ->
+                            PickModeSearchState(
+                                bottles = bottles.map(::BottleListItem),
+                                selectedCount = 0
+                            )
+                        }
+                    }
+
+                    results.collect { state ->
+                        binding.emptyState.setVisible(state.bottles.isEmpty())
                         binding.matchingWines.text =
-                            resources.getQuantityString(R.plurals.matching_wines, it.size, it.size)
-                        bottlesAdapter?.submitList(it) {
+                            resources.getQuantityString(
+                                R.plurals.matching_wines,
+                                state.bottles.size,
+                                state.bottles.size
+                            )
+                        if (isPickMode) {
+                            updatePickModeSelectionCount(state.selectedCount)
+                        }
+                        bottlesAdapter?.submitList(state.bottles) {
                             if (sortChanged) {
                                 binding.bottleList.scrollToPosition(0)
                                 sortChanged = false
@@ -697,6 +719,12 @@ class FragmentSearch : Step(R.layout.fragment_search) {
                 }
             }
         }
+    }
+
+    private fun updatePickModeSelectionCount(count: Int) {
+        selectedBottleCount = count
+        binding.buttonSubmit.isEnabled = count > 0
+        _filtersBinding?.chipSelected?.text = resources.getString(R.string.selected_bottles, count)
     }
 
     private fun initTickerView() {
@@ -1057,7 +1085,7 @@ class FragmentSearch : Step(R.layout.fragment_search) {
             hint = R.string.tag,
             icon = R.drawable.ic_tag
         ) {
-            addItemViewModel.updateTag(tag.copy(name = it))
+            searchViewModel.updateTag(tag.copy(name = it))
         }
 
         SimpleInputDialog(requireContext(), layoutInflater, viewLifecycleOwner)

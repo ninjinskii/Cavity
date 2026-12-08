@@ -42,4 +42,8 @@ class QuantifiedGrapeHelper {
     fun submitQGrapes(qGrapes: List<QGrapeAndGrape>) {
         total = qGrapes.sumOf { it.qGrape.percentage }
     }
+
+    fun restore(qGrapes: List<QGrapeUiModel>) {
+        total = qGrapes.sumOf { it.percentage }
+    }
 }

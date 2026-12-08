@@ -23,20 +23,19 @@ import com.louis.app.cavity.ui.navigation.AppRoute
 import com.louis.app.cavity.ui.navigation.HomeRoute
 import com.louis.app.cavity.util.save
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 
 sealed interface HomeEvent {
     data class Navigation(val appRoute: AppRoute) : HomeEvent
@@ -55,7 +54,6 @@ data class HomeUiState(
     val nonEmptyCounties: List<County> = emptyList(),
     val storageLocations: List<String> = emptyList(),
     val storageLocation: String? = null,
-    val showStorageDialog: Boolean = false,
     val countyToScroll: Long? = null
 )
 
@@ -76,12 +74,11 @@ class HomeViewModel(
     private val _pendingWineChange = MutableStateFlow<LastWineChange?>(null)
     private val _pendingScroll = MutableStateFlow<PendingCountyScroll?>(null)
     private val _transitionReady = MutableStateFlow(false)
-    private val _event = MutableSharedFlow<HomeEvent>(extraBufferCapacity = 1)
+    private val _event = Channel<HomeEvent>(Channel.BUFFERED)
 
-    val state: StateFlow<HomeUiState> get() = uiStateFlow
-    val event: SharedFlow<HomeEvent> = _event.asSharedFlow()
-    val pendingWineChange: StateFlow<LastWineChange?> get() = _pendingWineChange
-    val transitionReady: StateFlow<Boolean> get() = _transitionReady
+    val pendingWineChange: StateFlow<LastWineChange?> = _pendingWineChange.asStateFlow()
+    val transitionReady: StateFlow<Boolean> = _transitionReady.asStateFlow()
+    val event = _event.receiveAsFlow()
 
     /**
      * countyId from the arguments of the fragment that initiated a navigation shared element
@@ -135,7 +132,7 @@ class HomeViewModel(
             }
         }
 
-    private val uiStateFlow = combine(
+    val uiState: StateFlow<HomeUiState> = combine(
         activeStorageFilter,
         countiesForActiveStorage,
         observedCounty,
@@ -152,7 +149,6 @@ class HomeViewModel(
             nonEmptyCounties = counties.counties,
             observedCounty = observedCounty,
             storageLocations = locations,
-            showStorageDialog = locations.isNotEmpty(),
             countyToScroll = countyToScroll
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HomeUiState())
@@ -161,8 +157,8 @@ class HomeViewModel(
         _pendingWineChange.value = LastWineChange(wineId, countyId)
     }
 
-    fun acknowledgeWineChange() {
-        _pendingWineChange.value = null
+    fun acknowledgeWineChange(change: LastWineChange) {
+        _pendingWineChange.compareAndSet(change, null)
     }
 
     fun acknowledgeCountyScroll() {
@@ -188,22 +184,19 @@ class HomeViewModel(
             errorReporter.captureMessage("Illegal county id: $countyId")
         }
 
-        return wineRepository.getWinesWithBottlesByCountyFlow(countyId)
-            .combine(activeStorageFilter) { winesWithBottles, filter ->
-                val location = filter.location
-                if (location == null) winesWithBottles
-                else winesWithBottles.mapNotNull { wineWithBottles ->
-                    val availableBottles = wineWithBottles.bottles.filter {
-                        it.storageLocation == location && it.consumed == 0
+        return activeStorageFilter
+            .map { it.location }
+            .distinctUntilChanged()
+            .flatMapLatest { location ->
+                wineRepository.getWinesWithBottlesByCountyFlow(countyId, location)
+                    .map { wines ->
+                        if (location == null) wines
+                        else wines.map { wine ->
+                            wine.copy(bottles = wine.bottles.filter {
+                                it.storageLocation == location && it.consumed == 0
+                            })
+                        }
                     }
-
-                    wineWithBottles
-                        .copy(
-                            bottles = availableBottles,
-                            remainingBottles = availableBottles.size
-                        )
-                        .takeIf { availableBottles.isNotEmpty() }
-                }
             }
     }
 
@@ -241,21 +234,18 @@ class HomeViewModel(
     }
 
     private fun checkCounty(wineWithBottles: WineWithBottles, fragmentCountyId: Long) {
-        if (wineWithBottles.wine.countyId != fragmentCountyId) {
-            throw IllegalStateException("Wine view holder listener has wrong FragmentWines context")
+        check(wineWithBottles.wine.countyId == fragmentCountyId) {
+            "Wine view holder listener has wrong FragmentWines context"
         }
     }
 
     private fun isEmptyWine(wineWithBottles: WineWithBottles): Boolean {
         val (_, bottles, remainingBottles) = wineWithBottles
-        val nonEmpty = remainingBottles != bottles.size || bottles.isNotEmpty()
-        return !nonEmpty
+        return bottles.isEmpty() && remainingBottles == 0
     }
 
     private fun emitEvent(event: HomeEvent) {
-        viewModelScope.launch {
-            _event.emit(event)
-        }
+        _event.trySend(event)
     }
 
     companion object {

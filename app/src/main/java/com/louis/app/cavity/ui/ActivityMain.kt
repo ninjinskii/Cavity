@@ -26,8 +26,6 @@ import com.louis.app.cavity.R
 import com.louis.app.cavity.databinding.ActivityMainBinding
 import com.louis.app.cavity.ui.account.LoginEvent
 import com.louis.app.cavity.ui.account.LoginViewModel
-import com.louis.app.cavity.ui.manager.AddItemEvent
-import com.louis.app.cavity.ui.manager.AddItemViewModel
 import com.louis.app.cavity.ui.settings.SettingsViewModel
 import com.louis.app.cavity.ui.tasting.TastingViewModel
 import com.louis.app.cavity.util.prepareWindowInsets
@@ -48,8 +46,7 @@ import kotlin.math.abs
 
 class ActivityMain : AppCompatActivity(), SnackbarProvider, NavigationProvider {
     private lateinit var binding: ActivityMainBinding
-    private val addItemViewModel: AddItemViewModel by viewModels()
-    private val tastingViewModel: TastingViewModel by viewModels()
+    private val tastingViewModel: TastingViewModel by viewModels { TastingViewModel.Factory }
     private val loginViewModel: LoginViewModel by viewModels { LoginViewModel.Factory }
     private val settingsViewModel: SettingsViewModel by viewModels { SettingsViewModel.Factory }
 
@@ -222,13 +219,6 @@ class ActivityMain : AppCompatActivity(), SnackbarProvider, NavigationProvider {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
-                    addItemViewModel.event.collect { event ->
-                        when (event) {
-                            is AddItemEvent.UserFeedback -> onShowSnackbarRequested(event.resId)
-                        }
-                    }
-                }
-                launch {
                     loginViewModel.event.collect { event ->
                         when (event) {
                             is LoginEvent.UserFeedback -> onShowSnackbarRequested(event.resId)
@@ -238,7 +228,7 @@ class ActivityMain : AppCompatActivity(), SnackbarProvider, NavigationProvider {
                     }
                 }
                 launch {
-                    tastingViewModel.state.collect { state ->
+                    tastingViewModel.uiState.collect { state ->
                         showTastingIndicator(state.hasTastingToday)
                     }
                 }

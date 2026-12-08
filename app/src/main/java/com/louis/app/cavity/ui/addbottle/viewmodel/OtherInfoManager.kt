@@ -1,41 +1,45 @@
 package com.louis.app.cavity.ui.addbottle.viewmodel
 
 import androidx.annotation.IdRes
+import androidx.lifecycle.SavedStateHandle
 import com.louis.app.cavity.R
 import com.louis.app.cavity.domain.repository.TagRepository
 import com.louis.app.cavity.model.Bottle
 import com.louis.app.cavity.model.BottleSize
 import com.louis.app.cavity.model.Tag
+import com.louis.app.cavity.util.save
 import com.louis.app.cavity.util.toInt
 import kotlinx.coroutines.flow.combine
 
 class OtherInfoManager(
-    private val editedBottle: Bottle?,
+    private val savedStateHandle: SavedStateHandle,
+    private val editedBottleId: Long,
     private val tagRepository: TagRepository
 ) {
 
-    private var pdfPath: String = ""
+    private var savedPdfPath: String? by savedStateHandle save PDF_PATH_KEY
 
     val hasPdf: Boolean
-        get() = pdfPath.isNotBlank()
+        get() = !savedPdfPath.isNullOrBlank()
 
     var partialBottle: Step4Bottle? = null
+        private set
 
-    init {
-        editedBottle?.let {
-            setPdfPath(it.pdfPath)
+    fun loadEditedBottle(bottle: Bottle) {
+        if (!savedStateHandle.contains(PDF_PATH_KEY)) {
+            setPdfPath(bottle.pdfPath)
         }
     }
 
     fun getAllTagsWithSelection() = combine(
         tagRepository.getAllTags(),
-        tagRepository.getTagIdsForBottle(editedBottle?.id ?: -1)
+        tagRepository.getTagIdsForBottle(editedBottleId.takeIf { it > 0L } ?: -1L)
     ) { tags, selectedIds ->
         tags.also { tags -> tags.forEach { it.selected = it.id in selectedIds } }
     }
 
     fun setPdfPath(path: String) {
-        pdfPath = path
+        savedPdfPath = path
     }
 
     fun submitOtherInfo(
@@ -60,7 +64,7 @@ class OtherInfoManager(
             otherInfo,
             size,
             addToFavorite.toInt(),
-            pdfPath,
+            savedPdfPath.orEmpty(),
             friendIds,
             tags
         )
@@ -76,4 +80,8 @@ class OtherInfoManager(
         val giftedBy: List<Long>,
         val tags: List<Tag>
     )
+
+    companion object {
+        private const val PDF_PATH_KEY = "addBottle.pdfPath"
+    }
 }

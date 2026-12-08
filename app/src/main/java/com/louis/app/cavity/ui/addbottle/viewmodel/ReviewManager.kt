@@ -1,46 +1,49 @@
 package com.louis.app.cavity.ui.addbottle.viewmodel
 
-import androidx.lifecycle.LiveData
-import androidx.lifecycle.MutableLiveData
+import androidx.lifecycle.SavedStateHandle
 import com.louis.app.cavity.R
-import com.louis.app.cavity.util.Event
 import com.louis.app.cavity.domain.repository.RepositoryUpsertResult.AlreadyExists
 import com.louis.app.cavity.domain.repository.RepositoryUpsertResult.InvalidName
 import com.louis.app.cavity.domain.repository.RepositoryUpsertResult.Success
 import com.louis.app.cavity.domain.repository.ReviewRepository
 import com.louis.app.cavity.model.Bottle
 import com.louis.app.cavity.model.Review
-import com.louis.app.cavity.util.minusAssign
-import com.louis.app.cavity.util.plusAssign
-import com.louis.app.cavity.util.postOnce
+import com.louis.app.cavity.util.save
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.Dispatchers.Main
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class ReviewManager(
     private val viewModelScope: CoroutineScope,
     private val repository: ReviewRepository,
-    private val editedBottle: Bottle?,
+    private val savedStateHandle: SavedStateHandle,
     private val onFeedback: (Int) -> Unit
 ) {
-    private val _reviewDialogEvent = MutableLiveData<Event<List<ReviewUiModel>>>()
-    val reviewDialogEvent: LiveData<Event<List<ReviewUiModel>>>
-        get() = _reviewDialogEvent
+    private val hasRestoredReviews = savedStateHandle.contains(F_REVIEWS_KEY)
+    private var savedReviews: ArrayList<FReviewUiModel>? by savedStateHandle save F_REVIEWS_KEY
+    private val restoredReviews = savedReviews?.toList().orEmpty()
+    private val _reviewDialogEvent = MutableSharedFlow<List<ReviewUiModel>>(extraBufferCapacity = 1)
+    private val _fReviews = MutableStateFlow(restoredReviews)
 
-    private val _fReviews = MutableLiveData<MutableList<FReviewUiModel>>(mutableListOf())
-    val fReviews: LiveData<MutableList<FReviewUiModel>>
-        get() = _fReviews
+    val reviewDialogEvent: SharedFlow<List<ReviewUiModel>> = _reviewDialogEvent.asSharedFlow()
+    val fReviews: StateFlow<List<FReviewUiModel>> = _fReviews.asStateFlow()
 
-    init {
-        if (editedBottle != null) {
-            viewModelScope.launch(IO) {
-                val fReviews = repository.getFReviewAndReviewForBottleNotLive(editedBottle.id)
-                val uiReviews = fReviews.map { FReviewUiModel.fromFReview(it) }.toMutableList()
-                _fReviews.postValue(uiReviews)
-            }
-        }
+    suspend fun loadEditedBottle(bottle: Bottle) {
+        if (hasRestoredReviews) return
+
+        val fReviews = repository.getFReviewAndReviewForBottleNotLive(bottle.id)
+        if (savedStateHandle.contains(F_REVIEWS_KEY)) return
+
+        val uiReviews = fReviews.map(FReviewUiModel::fromFReview)
+        withContext(Main) { updateReviews(uiReviews) }
     }
 
     fun addReviewAndFReview(contestName: String, type: Int) {
@@ -51,11 +54,13 @@ class ReviewManager(
 
             withContext(Main) {
                 when (result) {
-                    is Success -> _fReviews += FReviewUiModel(
-                        result.value,
-                        contestName,
-                        type,
-                        defaultValue
+                    is Success -> updateReviews(
+                        fReviews.value + FReviewUiModel(
+                            result.value,
+                            contestName,
+                            type,
+                            defaultValue
+                        )
                     )
 
                     is AlreadyExists -> onFeedback(R.string.contest_name_already_exists)
@@ -67,61 +72,61 @@ class ReviewManager(
     }
 
     private fun addFilledReview(reviewId: Long, contestName: String, type: Int) {
-        _fReviews += FReviewUiModel(reviewId, contestName, type, getDefaultValue(type))
+        updateReviews(
+            fReviews.value + FReviewUiModel(reviewId, contestName, type, getDefaultValue(type))
+        )
     }
 
     fun updateFilledReview(fReview: FReviewUiModel, contestValue: Int) {
-        _fReviews.run {
-            val index = value?.indexOfFirst { it.reviewId == fReview.reviewId } ?: return
-
-            value?.set(index, value!![index].copy(value = contestValue))
-            postValue(value)
-        }
+        updateReviews(fReviews.value.map {
+            if (it.reviewId == fReview.reviewId) it.copy(value = contestValue) else it
+        })
     }
 
     // Delete from recycler view
     fun removeFilledReview(fReview: FReviewUiModel) {
-        _fReviews -= fReview
+        updateReviews(fReviews.value - fReview)
     }
 
     // Delete from dialog
-    private fun removeFilledReview(contestName: String) {
-        val fReview = _fReviews.value?.find { it.name == contestName } ?: return
+    private fun removeFilledReview(reviewId: Long) {
+        val fReview = fReviews.value.find { it.reviewId == reviewId } ?: return
         removeFilledReview(fReview)
     }
 
     fun submitCheckedReviews(checkableReviews: List<ReviewUiModel>) {
         for (checkableReview in checkableReviews) {
             val (id, name, type, isChecked) = checkableReview
-            val oldOne =
-                _reviewDialogEvent.value?.peekContent()?.find { it.id == id }
+            val wasChecked = fReviews.value.any { it.reviewId == id }
 
             when {
-                isChecked && oldOne?.isChecked != true -> addFilledReview(id, name, type)
-                !isChecked && oldOne?.isChecked != false -> removeFilledReview(name)
+                isChecked && !wasChecked -> addFilledReview(id, name, type)
+                !isChecked && wasChecked -> removeFilledReview(id)
             }
-
-            // Not updating the value of the _grapeDialogEvent LiveData. This will be done
-            // when requestGrapeDialog() is called only
         }
     }
 
     fun requestReviewDialog() {
         viewModelScope.launch(IO) {
             val reviews = repository.getAllReviewsNotLive()
-            val fReviews = _fReviews.value?.map { it.name } ?: emptyList<FReviewUiModel>()
+            val selectedReviewIds = fReviews.value.map { it.reviewId }
             val currentCheckedReviews =
                 reviews.map {
                     ReviewUiModel(
                         it.id,
                         it.contestName,
                         it.type,
-                        isChecked = it.contestName in fReviews
+                        isChecked = it.id in selectedReviewIds
                     )
                 }
 
-            _reviewDialogEvent.postOnce(currentCheckedReviews)
+            _reviewDialogEvent.emit(currentCheckedReviews)
         }
+    }
+
+    private fun updateReviews(reviews: List<FReviewUiModel>) {
+        _fReviews.value = reviews
+        savedReviews = ArrayList(reviews)
     }
 
     private fun getDefaultValue(type: Int) = when (type) {
@@ -130,5 +135,9 @@ class ReviewManager(
         2 -> 80
         3 -> 1
         else -> 0
+    }
+
+    companion object {
+        private const val F_REVIEWS_KEY = "addBottle.fReviews"
     }
 }

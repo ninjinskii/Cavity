@@ -2,6 +2,7 @@ package com.louis.app.cavity.ui.account
 
 import android.app.Application
 import androidx.annotation.StringRes
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.createSavedStateHandle
@@ -16,11 +17,17 @@ import com.louis.app.cavity.domain.error.ErrorReporter
 import com.louis.app.cavity.domain.error.ErrorReporterFactory
 import com.louis.app.cavity.network.response.ApiResponse
 import com.louis.app.cavity.network.response.LoginResponse
-import com.louis.app.cavity.ui.BaseViewModel
 import com.louis.app.cavity.util.save
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 sealed interface LoginEvent {
@@ -39,17 +46,20 @@ data class LoginUiState(
 
 class LoginViewModel(
     app: Application,
+    private val prefsRepository: PrefsRepository,
+    private val accountRepository: AccountRepository,
+    private val errorReporter: ErrorReporter,
     private val savedStateHandle: SavedStateHandle
-) :
-    BaseViewModel<LoginUiState, LoginEvent>(app, LoginUiState()) {
+) : AndroidViewModel(app) {
 
-    private val prefsRepository = PrefsRepository.getInstance(app)
-    private val accountRepository = AccountRepository.getInstance(app)
-    private val errorReporter = ErrorReporterFactory.create(app)
+    private val _uiState = MutableStateFlow(LoginUiState())
+    val uiState: StateFlow<LoginUiState> = _uiState.asStateFlow()
+    private val _event = MutableSharedFlow<LoginEvent>(extraBufferCapacity = 1)
+    val event: SharedFlow<LoginEvent> = _event.asSharedFlow()
 
-    private var savedLoginResult: Boolean? by savedStateHandle save "login-result"
-    private var inConfirmationUser: String? = null
-    private var sneakyTryCount = 0
+    private var savedLoginResult: Boolean? by savedStateHandle save LOGIN_RESULT_KEY
+    private var inConfirmationUser: String? by savedStateHandle save CONFIRMATION_USER_KEY
+    private var savedSneakyTryCount: Int? by savedStateHandle save SNEAKY_TRY_COUNT_KEY
 
     fun login(email: String, password: String) {
         inConfirmationUser = email
@@ -57,12 +67,10 @@ class LoginViewModel(
         doApiCall(
             call = { accountRepository.login(email, password) },
             onSuccess = {
-                viewModelScope.launch {
-                    prefsRepository.setApiToken(it.value.token)
-                    prefsRepository.setLastLogin(email)
-                    errorReporter.setScopeTag(ErrorReporter.USERNAME_ERROR_TAG, email)
-                    viewState = viewState.copy(account = it.value)
-                }
+                prefsRepository.setApiToken(it.value.token)
+                prefsRepository.setLastLogin(email)
+                errorReporter.setScopeTag(ErrorReporter.USERNAME_ERROR_TAG, email)
+                _uiState.update { state -> state.copy(account = it.value) }
             }
         )
     }
@@ -89,19 +97,17 @@ class LoginViewModel(
         doApiCall(
             call = { accountRepository.confirmAccount(email, registrationCode) },
             onSuccess = {
-                viewModelScope.launch {
-                    prefsRepository.setLastLogin(inConfirmationUser ?: "")
-                    prefsRepository.setApiToken(it.value.token)
-                    inConfirmationUser = null
-                    emitEvent(LoginEvent.Confirmed)
-                    viewState = viewState.copy(account = it.value)
-                }
+                prefsRepository.setLastLogin(inConfirmationUser ?: "")
+                prefsRepository.setApiToken(it.value.token)
+                inConfirmationUser = null
+                emitEvent(LoginEvent.Confirmed)
+                _uiState.update { state -> state.copy(account = it.value) }
             }
         )
     }
 
     fun silentLogin() {
-        if (sneakyTryCount >= 1) {
+        if ((savedSneakyTryCount ?: 0) >= 1) {
             return
         }
 
@@ -112,14 +118,14 @@ class LoginViewModel(
                 return@launch
             }
 
-            sneakyTryCount++
+            savedSneakyTryCount = (savedSneakyTryCount ?: 0) + 1
             val response = accountRepository.getAccount()
 
             if (response is ApiResponse.Success) {
                 val email = response.value.email
                 errorReporter.setScopeTag(ErrorReporter.USERNAME_ERROR_TAG, email)
                 prefsRepository.setLastLogin(email)
-                viewState = viewState.copy(account = response.value)
+                _uiState.update { it.copy(account = response.value) }
             }
         }
     }
@@ -132,7 +138,7 @@ class LoginViewModel(
     }
 
     fun logout() {
-        viewState = viewState.copy(account = null)
+        _uiState.update { it.copy(account = null) }
 
         viewModelScope.launch {
             prefsRepository.setApiToken("")
@@ -148,18 +154,16 @@ class LoginViewModel(
     }
 
     fun deleteAccount(password: String) {
-        viewState.account?.let { account ->
+        uiState.value.account?.let { account ->
             doApiCall(
                 call = { accountRepository.deleteAccount(account.email, password) },
                 onSuccess = {
                     inConfirmationUser = null
 
-                    viewModelScope.launch {
-                        prefsRepository.setLastLogin("")
-                        prefsRepository.setApiToken("")
-                        errorReporter.removeScopeTag(ErrorReporter.USERNAME_ERROR_TAG)
-                        emitEvent(LoginEvent.Deleted)
-                    }
+                    prefsRepository.setLastLogin("")
+                    prefsRepository.setApiToken("")
+                    errorReporter.removeScopeTag(ErrorReporter.USERNAME_ERROR_TAG)
+                    emitEvent(LoginEvent.Deleted)
                 }
             )
         }
@@ -167,11 +171,11 @@ class LoginViewModel(
 
     fun updateAccountLastUpdateLocally() {
         val deviceName = Environment.getDeviceName()
-        val copy = viewState.account?.copy(
+        val copy = uiState.value.account?.copy(
             lastUpdateTime = System.currentTimeMillis(),
             lastUser = deviceName
         )
-        copy?.let { viewState = viewState.copy(account = it) }
+        copy?.let { account -> _uiState.update { it.copy(account = account) } }
     }
 
     fun saveLoginResult(loginSuccessful: Boolean) {
@@ -179,18 +183,18 @@ class LoginViewModel(
     }
 
     fun loginResultFlow(): Flow<Boolean?> {
-        return savedStateHandle.getStateFlow<Boolean?>("login-result", null)
+        return savedStateHandle.getStateFlow<Boolean?>(LOGIN_RESULT_KEY, null)
     }
 
     private fun <T> doApiCall(
         call: suspend () -> ApiResponse<T>,
-        onSuccess: (ApiResponse.Success<T>) -> Unit
+        onSuccess: suspend (ApiResponse.Success<T>) -> Unit
     ) {
-        if (viewState.isLoading) {
+        if (uiState.value.isLoading) {
             return
         }
 
-        viewState = viewState.copy(isLoading = true)
+        _uiState.update { it.copy(isLoading = true) }
 
         viewModelScope.launch(IO) {
             try {
@@ -202,18 +206,33 @@ class LoginViewModel(
                     is ApiResponse.UnauthorizedError -> Unit
                 }
             } finally {
-                viewState = viewState.copy(isLoading = false)
+                _uiState.update { it.copy(isLoading = false) }
             }
+        }
+    }
+
+    private fun emitEvent(event: LoginEvent) {
+        viewModelScope.launch {
+            _event.emit(event)
         }
     }
 
     companion object {
+        private const val LOGIN_RESULT_KEY = "login-result"
+        private const val CONFIRMATION_USER_KEY = "confirmationUser"
+        private const val SNEAKY_TRY_COUNT_KEY = "sneakyTryCount"
+
         val Factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                LoginViewModel(app, createSavedStateHandle())
+                LoginViewModel(
+                    app = app,
+                    prefsRepository = PrefsRepository.getInstance(app),
+                    accountRepository = AccountRepository.getInstance(app),
+                    errorReporter = ErrorReporterFactory.create(app),
+                    savedStateHandle = createSavedStateHandle()
+                )
             }
         }
     }
 }
-

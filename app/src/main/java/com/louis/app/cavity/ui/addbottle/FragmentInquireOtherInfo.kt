@@ -28,7 +28,6 @@ import com.louis.app.cavity.ui.ChipLoader
 import com.louis.app.cavity.ui.SimpleInputDialog
 import com.louis.app.cavity.ui.addbottle.viewmodel.AddBottleViewModel
 import com.louis.app.cavity.ui.addbottle.viewmodel.OtherInfoManager
-import com.louis.app.cavity.ui.manager.AddItemViewModel
 import com.louis.app.cavity.ui.settings.SettingsViewModel
 import com.louis.app.cavity.ui.stepper.Step
 import com.louis.app.cavity.ui.widget.friendpicker.FriendPickerBottomSheet
@@ -41,13 +40,16 @@ class FragmentInquireOtherInfo : Step(R.layout.fragment_inquire_other_info) {
     private lateinit var pickPdf: ActivityResultLauncher<Array<String>>
     private var _binding: FragmentInquireOtherInfoBinding? = null
     private val binding get() = _binding!!
-    private val addItemViewModel: AddItemViewModel by activityViewModels()
     private val settingsViewModel: SettingsViewModel by activityViewModels { SettingsViewModel.Factory }
     private val addBottleViewModel: AddBottleViewModel by viewModels(
-        ownerProducer = { requireParentFragment() }
+        ownerProducer = { requireParentFragment() },
+        extrasProducer = { requireParentFragment().defaultViewModelCreationExtras },
+        factoryProducer = { AddBottleViewModel.Factory }
     )
     private val friendPickerViewModel: FriendPickerViewModel by viewModels(
-        ownerProducer = { requireParentFragment() }
+        ownerProducer = { requireParentFragment() },
+        extrasProducer = { requireParentFragment().defaultViewModelCreationExtras },
+        factoryProducer = { FriendPickerViewModel.Factory }
     )
 
     private var lockBottomSheet = true
@@ -132,7 +134,7 @@ class FragmentInquireOtherInfo : Step(R.layout.fragment_inquire_other_info) {
 
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                addBottleViewModel.getAllStorageLocations().collect {
+                addBottleViewModel.storageLocations.collect {
                     adapter.clear()
                     adapter.addAll(it)
                 }
@@ -144,8 +146,8 @@ class FragmentInquireOtherInfo : Step(R.layout.fragment_inquire_other_info) {
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
-                    addBottleViewModel.state.collect { state ->
-                        if (state.editedBottle != null) updateFields(state.editedBottle)
+                    addBottleViewModel.editedBottle.collect { bottle ->
+                        bottle?.let(::updateFields)
                     }
                 }
                 launch {
@@ -180,9 +182,8 @@ class FragmentInquireOtherInfo : Step(R.layout.fragment_inquire_other_info) {
                     }
                 }
                 launch {
-                    friendPickerViewModel.state.collect { state ->
-                        binding.friendPicker.setFriends(state.pickableFriends.map { it.friend })
-                        binding.friendPicker.setSelectedFriends(state.selectedFriends.toMutableList())
+                    friendPickerViewModel.selectedFriends.collect { friends ->
+                        binding.friendPicker.setSelectedFriends(friends)
                         lockBottomSheet = false
                     }
                 }
@@ -247,7 +248,7 @@ class FragmentInquireOtherInfo : Step(R.layout.fragment_inquire_other_info) {
             hint = R.string.tag,
             icon = R.drawable.ic_tag,
         ) {
-            addItemViewModel.insertTag(it)
+            addBottleViewModel.createTag(it)
         }
 
         SimpleInputDialog(requireContext(), layoutInflater, viewLifecycleOwner)
@@ -260,7 +261,7 @@ class FragmentInquireOtherInfo : Step(R.layout.fragment_inquire_other_info) {
             hint = R.string.add_friend_label,
             icon = R.drawable.ic_person,
         ) {
-            addItemViewModel.insertFriend(it)
+            addBottleViewModel.createFriend(it)
         }
 
         SimpleInputDialog(requireContext(), layoutInflater, viewLifecycleOwner)
@@ -284,7 +285,7 @@ class FragmentInquireOtherInfo : Step(R.layout.fragment_inquire_other_info) {
             hint = R.string.tag,
             icon = R.drawable.ic_tag
         ) {
-            addItemViewModel.updateTag(tag.copy(name = it))
+            addBottleViewModel.updateTag(tag.copy(name = it))
         }
 
         SimpleInputDialog(requireContext(), layoutInflater, viewLifecycleOwner)

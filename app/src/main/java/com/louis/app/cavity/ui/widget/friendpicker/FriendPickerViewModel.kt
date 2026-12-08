@@ -1,96 +1,171 @@
 package com.louis.app.cavity.ui.widget.friendpicker
 
 import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.louis.app.cavity.domain.repository.FriendRepository
 import com.louis.app.cavity.domain.repository.HistoryRepository
 import com.louis.app.cavity.model.Friend
-import com.louis.app.cavity.ui.BaseViewModel
 import com.louis.app.cavity.ui.addbottle.adapter.PickableFriend
+import com.louis.app.cavity.util.save
 import kotlinx.coroutines.Dispatchers.IO
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-data class FriendPickerUiState(
-    val pickableFriends: List<PickableFriend> = emptyList(),
-    val selectedFriends: List<Friend> = emptyList()
-)
+@OptIn(ExperimentalCoroutinesApi::class)
+class FriendPickerViewModel(
+    app: Application,
+    private val friendRepository: FriendRepository,
+    private val historyRepository: HistoryRepository,
+    private val savedStateHandle: SavedStateHandle
+) : AndroidViewModel(app) {
 
-class FriendPickerViewModel(app: Application) : BaseViewModel<FriendPickerUiState, Nothing>(app, FriendPickerUiState()) {
-    private val friendRepository = FriendRepository.getInstance(app)
-    private val historyRepository = HistoryRepository.getInstance(app)
+    private var savedFriendFilterQuery: String? by savedStateHandle save FILTER_QUERY_KEY
+    private var savedSortByPreference: Boolean? by savedStateHandle save SORT_BY_PREFERENCE_KEY
+    private var savedSelectedFriendIds: LongArray? by
+        savedStateHandle save SELECTED_FRIEND_IDS_KEY
+    private val friendFilterQuery = savedStateHandle.getStateFlow(FILTER_QUERY_KEY, "")
+    private val sortFriendsByPreference =
+        savedStateHandle.getStateFlow(SORT_BY_PREFERENCE_KEY, true)
+    private var selectionInitialized = savedStateHandle.contains(SELECTED_FRIEND_IDS_KEY)
+    private val selectedFriendIds =
+        savedStateHandle.getStateFlow(SELECTED_FRIEND_IDS_KEY, longArrayOf())
 
-    private val _friendFilterQuery = MutableStateFlow("")
-    private val _sortFriendsByPreference = MutableStateFlow(true)
-
-    private val _selectedFriends = MutableStateFlow<List<Friend>>(emptyList())
-    val selectedFriends: StateFlow<List<Friend>> = _selectedFriends.asStateFlow()
-
-    private var started = false
+    private val allFriends: StateFlow<List<Friend>> = friendRepository.getAllFriends()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val sortedFilteredFriends: Flow<List<Friend>> =
-        combine(_sortFriendsByPreference, _friendFilterQuery) { sortByPref, query ->
-            sortByPref to query
-        }.flatMapLatest { (sortByPref, query) ->
-            val source = if (sortByPref) historyRepository.getFriendSortedByFrequence()
-                         else friendRepository.getAllFriends()
-            source.map { list ->
-                if (query.isBlank()) list
-                else list.filter { it.name.contains(query, ignoreCase = true) }
+        combine(sortFriendsByPreference, friendFilterQuery) { sortByPreference, query ->
+            sortByPreference to query
+        }.flatMapLatest { (sortByPreference, query) ->
+            val source = if (sortByPreference) {
+                historyRepository.getFriendSortedByFrequence()
+            } else {
+                allFriends
+            }
+
+            source.map { friends ->
+                if (query.isBlank()) {
+                    friends
+                } else {
+                    friends.filter { it.name.contains(query, ignoreCase = true) }
+                }
             }
         }
 
-    init {
-        combine(sortedFilteredFriends, _selectedFriends) { friends, selected ->
-            FriendPickerUiState(
-                pickableFriends = friends.map { PickableFriend(it, it in selected) },
-                selectedFriends = selected
-            )
+    val selectedFriends: StateFlow<List<Friend>> = combine(
+        allFriends,
+        selectedFriendIds
+    ) { friends, selectedIds ->
+        val friendsById = friends.associateBy(Friend::id)
+        selectedIds.map(friendsById::get).filterNotNull()
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        emptyList()
+    )
+
+    val pickableFriends: StateFlow<List<PickableFriend>> = combine(
+        sortedFilteredFriends,
+        selectedFriendIds
+    ) { displayedFriends, selectedIds ->
+        val selectedIdSet = selectedIds.toSet()
+
+        displayedFriends.map { friend ->
+            PickableFriend(friend, friend.id in selectedIdSet)
         }
-            .onEach { viewState = it }
-            .launchIn(viewModelScope)
-    }
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        emptyList()
+    )
+
+    private var initialSelectionLoading = false
 
     fun fetchFriendsFromEditedBottleId(bottleId: Long) {
-        if (started) return
-        started = true
+        if (
+            bottleId <= 0L ||
+            initialSelectionLoading ||
+            selectionInitialized
+        ) {
+            return
+        }
 
-        viewModelScope.launch(IO) {
-            val replenishment = historyRepository.getReplenishmentForBottleNotPagedNotLive(bottleId)
-            _selectedFriends.value = replenishment?.friends ?: emptyList()
+        initialSelectionLoading = true
+        viewModelScope.launch {
+            val replenishment = withContext(IO) {
+                historyRepository.getReplenishmentForBottleNotPagedNotLive(bottleId)
+            }
+
+            // Do not overwrite a selection made while Room was loading the edited bottle.
+            if (!selectionInitialized) {
+                selectionInitialized = true
+                savedSelectedFriendIds =
+                    replenishment?.friends?.map(Friend::id)?.toLongArray() ?: longArrayOf()
+            }
         }
     }
 
     fun updateFriendStatus(pickableFriend: PickableFriend) {
-        val current = _selectedFriends.value.toMutableList()
-        if (pickableFriend.checked) current.add(pickableFriend.friend)
-        else current.remove(pickableFriend.friend)
-        _selectedFriends.value = current
+        val ids = selectedFriendIds.value.toMutableList()
+        selectionInitialized = true
+
+        if (pickableFriend.checked) {
+            if (pickableFriend.friend.id !in ids) ids.add(pickableFriend.friend.id)
+        } else {
+            ids.removeAll { it == pickableFriend.friend.id }
+        }
+
+        savedSelectedFriendIds = ids.toLongArray()
     }
 
     fun toggleSortFriendsByPreference() {
-        _sortFriendsByPreference.value = !_sortFriendsByPreference.value
+        savedSortByPreference = !sortFriendsByPreference.value
     }
 
     fun setFriendFilterQuery(query: String) {
-        _friendFilterQuery.value = query
+        savedFriendFilterQuery = query
     }
 
-    fun getAllFriends(): Flow<List<Friend>> = sortedFilteredFriends
+    fun getSortByPreference() = sortFriendsByPreference.value
 
-    fun getPickableFriends(): Flow<List<PickableFriend>> = state.map { it.pickableFriends }
+    fun getFriendFilterQuery() = friendFilterQuery.value
 
-    fun getSortByPreference() = _sortFriendsByPreference.value
+    fun getSelectedFriendsIds() = getSelectedFriends().map(Friend::id)
 
-    fun getSelectedFriendsIds() = _selectedFriends.value.map { it.id }
+    fun getSelectedFriends(): List<Friend> {
+        val friendsById = allFriends.value.associateBy(Friend::id)
+        return selectedFriendIds.value.map(friendsById::get).filterNotNull()
+    }
 
-    fun getSelectedFriends() = _selectedFriends.value
+    companion object {
+        private const val FILTER_QUERY_KEY = "friendPicker.filterQuery"
+        private const val SORT_BY_PREFERENCE_KEY = "friendPicker.sortByPreference"
+        private const val SELECTED_FRIEND_IDS_KEY = "friendPicker.selectedFriendIds"
+
+        val Factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                FriendPickerViewModel(
+                    app,
+                    FriendRepository.getInstance(app),
+                    HistoryRepository.getInstance(app),
+                    createSavedStateHandle()
+                )
+            }
+        }
+    }
 }

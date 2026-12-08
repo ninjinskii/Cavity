@@ -23,6 +23,7 @@ class FragmentPie : Fragment(R.layout.fragment_pie) {
     private val binding get() = _binding!!
     private val statsViewModel: StatsViewModel by viewModels(
         ownerProducer = { requireParentFragment() },
+        extrasProducer = { requireParentFragment().defaultViewModelCreationExtras },
         factoryProducer = { StatsViewModel.Factory }
     )
 
@@ -149,4 +150,3 @@ class FragmentPie : Fragment(R.layout.fragment_pie) {
         }
     }
 }
-

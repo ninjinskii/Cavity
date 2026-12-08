@@ -33,7 +33,9 @@ class FragmentManageCounty : Fragment(R.layout.fragment_manage_base) {
     private var _binding: FragmentManageBaseBinding? = null
     private val binding get() = _binding!!
     private val managerViewModel: ManagerViewModel by viewModels(
-        ownerProducer = { requireParentFragment() }
+        ownerProducer = { requireParentFragment() },
+        extrasProducer = { requireParentFragment().defaultViewModelCreationExtras },
+        factoryProducer = { ManagerViewModel.Factory }
     )
     private val countyAdapter = CountyRecyclerAdapter(
         onDragIconTouched = { vh: RecyclerView.ViewHolder -> requestDrag(vh) },

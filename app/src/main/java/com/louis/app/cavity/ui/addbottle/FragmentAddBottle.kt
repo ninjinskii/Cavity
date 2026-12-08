@@ -19,8 +19,12 @@ import com.louis.app.cavity.util.showSnackbar
 
 class FragmentAddBottle : Stepper() {
     private lateinit var snackbarProvider: SnackbarProvider
-    private val addBottleViewModel: AddBottleViewModel by viewModels()
-    private val friendPickerViewModel: FriendPickerViewModel by viewModels()
+    private val addBottleViewModel: AddBottleViewModel by viewModels {
+        AddBottleViewModel.Factory
+    }
+    private val friendPickerViewModel: FriendPickerViewModel by viewModels {
+        FriendPickerViewModel.Factory
+    }
     private val args: FragmentAddBottleArgs by navArgs()
 
     override val showStepperProgress = true
@@ -37,9 +41,6 @@ class FragmentAddBottle : Stepper() {
         view.doOnPreDraw { startPostponedEnterTransition() }
 
         snackbarProvider = activity as SnackbarProvider
-
-        // editedBottleId is equal to 0 if user is not editing a bottle, but adding a new one
-        addBottleViewModel.start(args.wineId, args.editedBottleId)
 
         if (args.editedBottleId > 0L) {
             friendPickerViewModel.fetchFriendsFromEditedBottleId(args.editedBottleId)

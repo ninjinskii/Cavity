@@ -4,14 +4,20 @@ import android.app.Application
 import android.content.ContentResolver
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.louis.app.cavity.domain.error.ErrorReporter
 import com.louis.app.cavity.domain.error.ErrorReporterFactory
-import com.louis.app.cavity.domain.error.SentryErrorReporter
 import com.louis.app.cavity.domain.fileimport.BottleBinder
 import com.louis.app.cavity.domain.fileimport.FileBinder
 import com.louis.app.cavity.domain.fileimport.FriendBinder
 import com.louis.app.cavity.domain.fileimport.WineBinder
-import com.louis.app.cavity.ui.BaseViewModel
+import kotlinx.coroutines.Dispatchers.IO
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -19,16 +25,18 @@ sealed interface FileImportEvent {
     data class FileImported(val binded: Int, val total: Int) : FileImportEvent
 }
 
-data class FileImportUiState(val placeholder: Unit = Unit)
-
-class FileImportViewModel(private val app: Application) : BaseViewModel<FileImportUiState, FileImportEvent>(app, FileImportUiState()) {
-    private val errorReporter = ErrorReporterFactory.create(app)
+class FileImportViewModel(
+    private val app: Application,
+    private val errorReporter: ErrorReporter
+) : AndroidViewModel(app) {
+    private val _event = Channel<FileImportEvent>(Channel.BUFFERED)
+    val event = _event.receiveAsFlow()
 
     fun bindFiles(uris: List<Uri>, contentResolver: ContentResolver) {
         val total = uris.size
         var binded = 0
 
-        viewModelScope.launch {
+        viewModelScope.launch(IO) {
             for (uri in uris) {
                 val binder = binderFactory(uri, contentResolver)
 
@@ -87,4 +95,20 @@ class FileImportViewModel(private val app: Application) : BaseViewModel<FileImpo
                     .let(cursor::getString)
             }
         }.getOrNull()
+
+    private fun emitEvent(event: FileImportEvent) {
+        _event.trySend(event)
+    }
+
+    companion object {
+        val Factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                FileImportViewModel(
+                    app = app,
+                    errorReporter = ErrorReporterFactory.create(app)
+                )
+            }
+        }
+    }
 }

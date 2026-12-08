@@ -5,9 +5,9 @@ data class TastingBottle(
     val wine: Wine,
     val vintage: Int,
     val size: BottleSize,
-    var shouldFridge: Int = 0,
-    var shouldJug: Int = 0,
-    var shouldUncork: Int = 0,
-    var isSelected: Boolean = false,
-    var showOccupiedWarning: Boolean = false
+    val shouldFridge: Int = 0,
+    val shouldJug: Int = 0,
+    val shouldUncork: Int = 0,
+    val isSelected: Boolean = false,
+    val showOccupiedWarning: Boolean = false
 )

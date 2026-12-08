@@ -1,8 +1,13 @@
 package com.louis.app.cavity.ui.stats
 
+import android.app.Application
+import android.os.Bundle
 import androidx.annotation.StringRes
-import androidx.lifecycle.ViewModel
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.louis.app.cavity.R
@@ -13,13 +18,17 @@ import com.louis.app.cavity.domain.stats.StatGroupBy
 import com.louis.app.cavity.domain.stats.InventoryStatFilter
 import com.louis.app.cavity.domain.stats.StatsQueries
 import com.louis.app.cavity.domain.stats.StatsYearTimeSpan
+import com.louis.app.cavity.util.save
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 
 data class StatsScreenUiState(
@@ -50,18 +59,25 @@ data class GlobalStatsUiState(
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class StatsViewModel(
+    app: Application,
     statQueries: StatsQueries,
-    historyRepository: HistoryRepository
-) :
-    ViewModel() {
+    historyRepository: HistoryRepository,
+    savedStateHandle: SavedStateHandle
+) : AndroidViewModel(app) {
 
     private val statFactory = FlowStatsHelper(statQueries)
+    private var savedUiState: Bundle? by savedStateHandle save UI_STATE_KEY
 
-    private val globalState = MutableStateFlow(GlobalStatsUiState())
-
-    private val pages = MutableStateFlow(
-        StatGroupBy.entries.associateWith { StatPageUiState() }
+    private val globalState = MutableStateFlow(
+        GlobalStatsUiState(
+            selectedGroupBy = savedUiState
+                ?.getString(SELECTED_GROUP_KEY)
+                ?.let { runCatching { StatGroupBy.valueOf(it) }.getOrNull() }
+                ?: StatGroupBy.COUNTY
+        )
     )
+
+    private val pages = MutableStateFlow(restorePages(savedUiState))
 
     private val years: Flow<List<StatsYearTimeSpan>> =
         historyRepository.getYears()
@@ -73,7 +89,7 @@ class StatsViewModel(
                 }
             }
 
-    val screenState =
+    val screenState: StateFlow<StatsScreenUiState> =
         combine(
             globalState,
             pages,
@@ -87,7 +103,15 @@ class StatsViewModel(
                 selectedPage = selectedPage,
                 years = years
             )
-        }
+        }.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            StatsScreenUiState(
+                selectedGroupBy = globalState.value.selectedGroupBy,
+                selectedPage = pages.value.getValue(globalState.value.selectedGroupBy),
+                years = emptyList()
+            )
+        )
 
     /** Used only by FragmentStats because it need to break the single source of truth by knowing
      * what page of view pager is being shown right now. */
@@ -138,6 +162,7 @@ class StatsViewModel(
                     )
             }
         }
+        persistState()
     }
 
     fun setIncludeGifts(statGroupBy: StatGroupBy, includeGifts: Boolean) {
@@ -149,6 +174,7 @@ class StatsViewModel(
                     )
             }
         }
+        persistState()
     }
 
     fun setSelectedGroupBy(statGroupBy: StatGroupBy) {
@@ -157,6 +183,7 @@ class StatsViewModel(
                 selectedGroupBy = statGroupBy
             )
         }
+        persistState()
     }
 
     fun setYear(statsTimeSpan: StatsYearTimeSpan) {
@@ -170,6 +197,7 @@ class StatsViewModel(
                     )
             }
         }
+        persistState()
     }
 
     fun setComparisonYear(statsTimeSpan: StatsYearTimeSpan) {
@@ -183,6 +211,7 @@ class StatsViewModel(
                     )
             }
         }
+        persistState()
     }
 
     @StringRes
@@ -197,14 +226,76 @@ class StatsViewModel(
         }
     }
 
+    private fun restorePages(bundle: Bundle?): Map<StatGroupBy, StatPageUiState> =
+        StatGroupBy.entries.associateWith { groupBy ->
+            val prefix = groupBy.name
+            val default = StatPageUiState()
+            if (bundle == null) {
+                default
+            } else {
+                StatPageUiState(
+                    inventoryStatFilter = runCatching {
+                        InventoryStatFilter.fromButtonId(
+                            bundle.getInt("$prefix.filter", default.inventoryStatFilter.buttonId)
+                        )
+                    }.getOrDefault(default.inventoryStatFilter),
+                    statsTimeSpan = bundle.getTimeSpan("$prefix.year", default.statsTimeSpan),
+                    comparisonTimeSpan = bundle.getTimeSpan(
+                        "$prefix.comparison",
+                        default.comparisonTimeSpan
+                    ),
+                    includeGifts = bundle.getBoolean("$prefix.includeGifts", false)
+                )
+            }
+        }
+
+    private fun persistState() {
+        savedUiState = Bundle().apply {
+            putString(SELECTED_GROUP_KEY, globalState.value.selectedGroupBy.name)
+            pages.value.forEach { (groupBy, page) ->
+                val prefix = groupBy.name
+                putInt("$prefix.filter", page.inventoryStatFilter.buttonId)
+                putTimeSpan("$prefix.year", page.statsTimeSpan)
+                putTimeSpan("$prefix.comparison", page.comparisonTimeSpan)
+                putBoolean("$prefix.includeGifts", page.includeGifts)
+            }
+        }
+    }
+
+    private fun Bundle.putTimeSpan(key: String, timeSpan: StatsYearTimeSpan) {
+        putInt("$key.value", timeSpan.year)
+        putLong("$key.start", timeSpan.yearStart)
+        putLong("$key.end", timeSpan.yearEnd)
+    }
+
+    private fun Bundle.getTimeSpan(
+        key: String,
+        default: StatsYearTimeSpan
+    ): StatsYearTimeSpan {
+        if (!containsKey("$key.value")) return default
+        return StatsYearTimeSpan(
+            year = getInt("$key.value"),
+            yearStart = getLong("$key.start"),
+            yearEnd = getLong("$key.end")
+        )
+    }
+
     companion object {
+        private const val UI_STATE_KEY = "statsUiState"
+        private const val SELECTED_GROUP_KEY = "selectedGroupBy"
+
         val Factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
                 val statQueries = RoomStatsQueries(app)
                 val historyRepository = HistoryRepository.getInstance(app)
 
-                StatsViewModel(statQueries, historyRepository)
+                StatsViewModel(
+                    app = app,
+                    statQueries = statQueries,
+                    historyRepository = historyRepository,
+                    savedStateHandle = createSavedStateHandle()
+                )
             }
         }
     }

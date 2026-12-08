@@ -45,8 +45,8 @@ class WineOptionsBottomSheet : BottomSheetDialogFragment() {
 
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                wineOptionsViewModel.state.collect { state ->
-                    state.wine?.let { binding.update(it) }
+                wineOptionsViewModel.wine.collect { wine ->
+                    wine?.let { binding.update(it) }
                 }
             }
         }
