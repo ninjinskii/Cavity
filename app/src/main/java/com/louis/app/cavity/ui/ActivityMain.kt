@@ -24,8 +24,8 @@ import androidx.core.view.updatePadding
 import androidx.drawerlayout.widget.DrawerLayout
 import com.louis.app.cavity.R
 import com.louis.app.cavity.databinding.ActivityMainBinding
+import com.louis.app.cavity.ui.account.LoginEvent
 import com.louis.app.cavity.ui.account.LoginViewModel
-import com.louis.app.cavity.ui.manager.AddItemViewModel
 import com.louis.app.cavity.ui.settings.SettingsViewModel
 import com.louis.app.cavity.ui.tasting.TastingViewModel
 import com.louis.app.cavity.util.prepareWindowInsets
@@ -46,10 +46,9 @@ import kotlin.math.abs
 
 class ActivityMain : AppCompatActivity(), SnackbarProvider, NavigationProvider {
     private lateinit var binding: ActivityMainBinding
-    private val addItemViewModel: AddItemViewModel by viewModels()
-    private val tastingViewModel: TastingViewModel by viewModels()
+    private val tastingViewModel: TastingViewModel by viewModels { TastingViewModel.Factory }
     private val loginViewModel: LoginViewModel by viewModels { LoginViewModel.Factory }
-    private val settingsViewModel: SettingsViewModel by viewModels()
+    private val settingsViewModel: SettingsViewModel by viewModels { SettingsViewModel.Factory }
 
     override val navigator = Navigator(this)
 
@@ -217,26 +216,23 @@ class ActivityMain : AppCompatActivity(), SnackbarProvider, NavigationProvider {
     }
 
     private fun observe() {
-        addItemViewModel.userFeedback.observe(this) {
-            it.getContentIfNotHandled()?.let { stringRes ->
-                onShowSnackbarRequested(stringRes)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    loginViewModel.event.collect { event ->
+                        when (event) {
+                            is LoginEvent.UserFeedback -> onShowSnackbarRequested(event.resId)
+                            is LoginEvent.UserFeedbackString -> binding.main.coordinator.showSnackbar(event.message)
+                            else -> Unit
+                        }
+                    }
+                }
+                launch {
+                    tastingViewModel.uiState.collect { state ->
+                        showTastingIndicator(state.hasTastingToday)
+                    }
+                }
             }
-        }
-
-        loginViewModel.userFeedback.observe(this) {
-            it.getContentIfNotHandled()?.let { stringRes ->
-                onShowSnackbarRequested(stringRes)
-            }
-        }
-
-        loginViewModel.userFeedbackString.observe(this) {
-            it.getContentIfNotHandled()?.let { string ->
-                binding.main.coordinator.showSnackbar(string)
-            }
-        }
-
-        tastingViewModel.hasTastingToday.observe(this) { hasTastingToday ->
-            showTastingIndicator(hasTastingToday)
         }
     }
 

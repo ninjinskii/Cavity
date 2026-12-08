@@ -7,18 +7,26 @@ import androidx.core.view.doOnPreDraw
 import androidx.core.view.updatePadding
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.fragment.navArgs
 import androidx.recyclerview.widget.LinearLayoutManager
+import kotlinx.coroutines.launch
 import com.louis.app.cavity.R
 import com.louis.app.cavity.databinding.FragmentSheetListBinding
 import com.louis.app.cavity.ui.navigation.StatDetailsRoute
 import com.louis.app.cavity.ui.navigation.navigate
 import com.louis.app.cavity.ui.navigation.navigateUp
+import com.louis.app.cavity.ui.search.BottleListItem
 import com.louis.app.cavity.ui.search.BottleRecyclerAdapter
 import com.louis.app.cavity.util.prepareWindowInsets
 
 class FragmentStatsDetails : Fragment(R.layout.fragment_sheet_list) {
-    private val statsDetailsViewModel: StatsDetailsViewModel by viewModels()
+    private val statsDetailsViewModel: StatsDetailsViewModel by viewModels {
+        StatsDetailsViewModel.Factory
+    }
+    private lateinit var bottlesAdapter: BottleRecyclerAdapter
     private var _binding: FragmentSheetListBinding? = null
     private val binding get() = _binding!!
     private val args: FragmentStatsDetailsArgs by navArgs()
@@ -28,8 +36,6 @@ class FragmentStatsDetails : Fragment(R.layout.fragment_sheet_list) {
 
         postponeEnterTransition()
         view.doOnPreDraw { startPostponedEnterTransition() }
-
-        statsDetailsViewModel.setBottlesIds(args.bottleIds.toList())
 
         _binding = FragmentSheetListBinding.bind(view)
 
@@ -53,7 +59,7 @@ class FragmentStatsDetails : Fragment(R.layout.fragment_sheet_list) {
     }
 
     private fun initRecyclerView() {
-        val bottlesAdapter = BottleRecyclerAdapter(
+        bottlesAdapter = BottleRecyclerAdapter(
             onItemClicked = { itemView: View, boundedBottle ->
                 val (bottle, wine) = boundedBottle
                 navigate(StatDetailsRoute.BottleDetails(wine.id, bottle.id), itemView)
@@ -68,8 +74,12 @@ class FragmentStatsDetails : Fragment(R.layout.fragment_sheet_list) {
             setHasFixedSize(true)
         }
 
-        statsDetailsViewModel.bottles.observe(viewLifecycleOwner) {
-            bottlesAdapter.submitList(it.toMutableList())
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                statsDetailsViewModel.bottles.collect { bottles ->
+                    bottlesAdapter.submitList(bottles.map(::BottleListItem))
+                }
+            }
         }
     }
 

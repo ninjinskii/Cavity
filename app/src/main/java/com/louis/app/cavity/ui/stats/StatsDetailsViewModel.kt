@@ -2,20 +2,44 @@ package com.louis.app.cavity.ui.stats
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.MutableLiveData
-import androidx.lifecycle.switchMap
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.louis.app.cavity.db.dao.BoundedBottle
 import com.louis.app.cavity.domain.repository.StatsRepository
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.stateIn
 
-class StatsDetailsViewModel(app: Application) : AndroidViewModel(app) {
-    val repository = StatsRepository.getInstance(app)
+@OptIn(ExperimentalCoroutinesApi::class)
+class StatsDetailsViewModel(
+    app: Application,
+    repository: StatsRepository,
+    savedStateHandle: SavedStateHandle
+) : AndroidViewModel(app) {
 
-    private val bottlesIds = MutableLiveData<List<Long>>()
+    val bottles: StateFlow<List<BoundedBottle>> = savedStateHandle
+        .getStateFlow(BOTTLE_IDS_KEY, longArrayOf())
+        .flatMapLatest { repository.getBottlesByIds(it.toList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val bottles = bottlesIds.switchMap {
-        repository.getBottlesByIds(it)
-    }
+    companion object {
+        private const val BOTTLE_IDS_KEY = "bottleIds"
 
-    fun setBottlesIds(ids: List<Long>) {
-        bottlesIds.value = ids
+        val Factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                StatsDetailsViewModel(
+                    app = app,
+                    repository = StatsRepository.getInstance(app),
+                    savedStateHandle = createSavedStateHandle()
+                )
+            }
+        }
     }
 }

@@ -53,6 +53,17 @@ class WineRecyclerAdapter(
 
     override fun getItemViewType(position: Int) = R.layout.item_wine
 
+    fun highlightWine(wineId: Long): Int? {
+        val position = findWinePosition(wineId) ?: return null
+
+        highlightPosition = position
+        notifyItemChanged(position)
+        return position
+    }
+
+    fun findWinePosition(wineId: Long): Int? =
+        currentList.indexOfFirst { it.wine.id == wineId }.takeUnless { it == -1 }
+
     override fun onViewRecycled(holder: WineViewHolder) {
         super.onViewRecycled(holder)
 
@@ -69,6 +80,6 @@ class WineRecyclerAdapter(
             oldItem.wine.id == newItem.wine.id
 
         override fun areContentsTheSame(oldItem: WineWithBottles, newItem: WineWithBottles) =
-            oldItem.wine == newItem.wine && oldItem.bottles.size == newItem.bottles.size
+            oldItem == newItem
     }
 }

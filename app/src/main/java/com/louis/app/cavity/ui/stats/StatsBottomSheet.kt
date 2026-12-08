@@ -5,15 +5,19 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.louis.app.cavity.databinding.BottomSheetStatsBinding
-import com.louis.app.cavity.util.join
 
 class StatsBottomSheet : BottomSheetDialogFragment() {
     private var _binding: BottomSheetStatsBinding? = null
     private val binding get() = _binding!!
-    private val statsViewModel: StatsViewModel by viewModels(
-        ownerProducer = { requireParentFragment() }
+    private val cellarStatsViewModel: CellarStatsViewModel by viewModels(
+        ownerProducer = { requireParentFragment() },
+        factoryProducer = { CellarStatsViewModel.Factory }
     )
 
     override fun onCreateView(
@@ -28,17 +32,19 @@ class StatsBottomSheet : BottomSheetDialogFragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
-        statsViewModel.getTotalPriceByCurrency().observe(viewLifecycleOwner) {
-            binding.price.text = it.join()
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                cellarStatsViewModel.uiState.collect {
+                    binding.update(it)
+                }
+            }
         }
+    }
 
-        statsViewModel.getTotalConsumed().observe(viewLifecycleOwner) {
-            binding.consumed.text = it.toString()
-        }
-
-        statsViewModel.getTotalStock().observe(viewLifecycleOwner) {
-            binding.stock.text = it.toString()
-        }
+    private fun BottomSheetStatsBinding.update(state: CellarStatsUiState) {
+        stock.text = state.remainingBottles.toString()
+        consumed.text = state.totalConsumedBottles.toString()
+        price.text = state.totalPriceByCurrency
     }
 
     override fun onDestroyView() {
@@ -46,4 +52,3 @@ class StatsBottomSheet : BottomSheetDialogFragment() {
         _binding = null
     }
 }
-

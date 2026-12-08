@@ -1,9 +1,7 @@
 package com.louis.app.cavity.domain.error
 
-import android.app.Application
 import android.content.Context
-import com.louis.app.cavity.BuildConfig
-import com.louis.app.cavity.domain.repository.PrefsRepository
+import com.louis.app.cavity.domain.Environment
 import io.sentry.Sentry
 import io.sentry.SentryLevel
 import io.sentry.SentryOptions
@@ -16,13 +14,6 @@ class SentryErrorReporter private constructor(context: Context) : ErrorReporter 
         private var instance: ErrorReporter? = null
 
         fun getInstance(context: Context): ErrorReporter {
-            val prefsRepository =
-                PrefsRepository.getInstance(context.applicationContext as Application)
-
-            if (!prefsRepository.getErrorReportingConsent() || BuildConfig.DEBUG) {
-                return LoggerErrorReporter()
-            }
-
             return instance ?: synchronized(this) {
                 instance ?: SentryErrorReporter(context).also { instance = it }
             }
@@ -37,7 +28,7 @@ class SentryErrorReporter private constructor(context: Context) : ErrorReporter 
         }
     }
 
-    override fun stopEvents() = BuildConfig.DEBUG
+    override fun stopEvents() = Environment.isDebugMode()
 
     override fun captureException(throwable: Throwable) {
         Sentry.captureException(throwable)

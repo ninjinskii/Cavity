@@ -7,33 +7,49 @@ import android.view.View
 import androidx.core.content.ContextCompat
 import androidx.core.os.bundleOf
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnLayout
 import androidx.core.view.updatePadding
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.DefaultItemAnimator
+import androidx.recyclerview.widget.RecyclerView
 import com.louis.app.cavity.R
 import com.louis.app.cavity.databinding.FragmentWinesBinding
 import com.louis.app.cavity.ui.navigation.HomeRoute
 import com.louis.app.cavity.ui.navigation.navigator
 import com.louis.app.cavity.util.prepareWindowInsets
 import com.louis.app.cavity.util.setVisible
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 class FragmentWines : Fragment(R.layout.fragment_wines) {
     private var _binding: FragmentWinesBinding? = null
     private val binding get() = _binding!!
     private val homeViewModel: HomeViewModel by viewModels(
         ownerProducer = { fragmentWinesParent },
+        extrasProducer = { requireParentFragment().defaultViewModelCreationExtras },
         factoryProducer = { HomeViewModel.Factory }
     )
     private val countyId by lazy {
         requireArguments().getLong(COUNTY_ID)
     }
-
-    val fragmentWinesParent: FragmentWinesParent
+    private val fragmentWinesParent: FragmentWinesParent
         get() = (parentFragment as? FragmentWinesParent)
             ?: throw IllegalStateException(
                 "Parent fragment should implement FragmentWinesParent. It is $parentFragment"
             )
+
+    private var wineAdapter: WineRecyclerAdapter? = null
+    private val wineScrollListener = object : RecyclerView.OnScrollListener() {
+        override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+            if (newState == RecyclerView.SCROLL_STATE_IDLE) {
+                acknowledgeWineChangeIfDisplayed()
+            }
+        }
+    }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
@@ -41,7 +57,40 @@ class FragmentWines : Fragment(R.layout.fragment_wines) {
 
         applyInsets()
         initRecyclerView()
-        setListeners()
+        setupListeners()
+
+        val winesFlow = homeViewModel.getWinesWithBottlesByCounty(countyId)
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    winesFlow.collectLatest { wines ->
+                        binding.emptyState.setVisible(wines.isEmpty())
+                        binding.wineList.post {
+                            // Sets back the item animator after shared element transition occurred
+                            // When scrolling really quickly, binding can be null when post happens
+                            _binding?.wineList?.itemAnimator = DefaultItemAnimator()
+                        }
+
+                        wineAdapter?.submitList(wines) {
+                            if (_binding == null) return@submitList
+
+                            homeViewModel.notifyWineObservingStarted(countyId)
+                            postScrollToPendingWine()
+                        }
+                    }
+                }
+
+                launch {
+                    // The change can arrive after the matching list was already committed.
+                    homeViewModel.pendingWineChange.collect { change ->
+                        if (change?.countyId == countyId) {
+                            postScrollToPendingWine()
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun applyInsets() {
@@ -66,7 +115,7 @@ class FragmentWines : Fragment(R.layout.fragment_wines) {
             else -> true
         }
 
-        val wineAdapter = WineRecyclerAdapter(
+        wineAdapter = WineRecyclerAdapter(
             icons,
             isLightTheme,
             onItemClick = { wineWithBottles, itemView ->
@@ -94,43 +143,67 @@ class FragmentWines : Fragment(R.layout.fragment_wines) {
         binding.wineList.apply {
             layoutManager = honeycombLayoutManager
             adapter = wineAdapter
+            addOnScrollListener(wineScrollListener)
             setRecycledViewPool(fragmentWinesParent.getRecycledViewPool())
             setHasFixedSize(true)
             itemAnimator = null // Avoid double element artefact on shared element transition return
         }
 
         prePopulateRecyclerViewPool()
-
-        homeViewModel.getWinesWithBottlesByCounty(countyId).observe(viewLifecycleOwner) {
-            binding.emptyState.setVisible(it.isEmpty())
-            binding.wineList.post {
-                // Sets back the item animator after shared element transition occurred
-                // When scrolling really quickly, binding can be null when post happens
-                _binding?.wineList?.itemAnimator = DefaultItemAnimator()
-            }
-
-            wineAdapter.submitList(it) {
-                homeViewModel.notifyWineObservingStarted(countyId)
-                scrollToWine(wineAdapter)
-            }
-        }
     }
 
-    private fun scrollToWine(adapter: WineRecyclerAdapter) {
-        val (wineId, countyId) = homeViewModel.viewState.lastWineChange ?: return
+    private fun scrollToWine(lastWineChange: LastWineChange?) {
+        if (!viewLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+
+        val adapter = wineAdapter ?: return
+        val (wineId, countyId) = lastWineChange ?: return
 
         if (countyId != this.countyId || wineId == -1L) {
             return
         }
 
-        for (i in 0 until adapter.itemCount) {
-            val adapterWineId = adapter.getItemId(i)
+        val position = adapter.findWinePosition(wineId)
 
-            if (wineId == adapterWineId) {
-                homeViewModel.acknowledgeWineChange()
-                adapter.highlightPosition = i
-                binding.wineList.smoothScrollToPosition(i)
+        if (position != null) {
+            val wineList = binding.wineList
+            if (!wineList.isLaidOut || wineList.isLayoutRequested || wineList.childCount == 0) {
+                wineList.doOnLayout { scrollToPendingWine() }
+                return
             }
+
+            adapter.highlightWine(wineId)
+            wineList.post {
+                if (homeViewModel.pendingWineChange.value == lastWineChange) {
+                    wineList.smoothScrollToPosition(position)
+                    wineList.postOnAnimation { acknowledgeWineChangeIfDisplayed() }
+                }
+            }
+        }
+    }
+
+    private fun acknowledgeWineChangeIfDisplayed() {
+        val change = homeViewModel.pendingWineChange.value ?: return
+        if (change.countyId != countyId) return
+
+        val adapter = wineAdapter ?: return
+        val position = adapter.findWinePosition(change.wineId) ?: return
+        val wineList = _binding?.wineList ?: return
+
+        if (
+            wineList.scrollState == RecyclerView.SCROLL_STATE_IDLE &&
+            wineList.layoutManager?.findViewByPosition(position) != null
+        ) {
+            homeViewModel.acknowledgeWineChange(change)
+        }
+    }
+
+    private fun scrollToPendingWine() {
+        scrollToWine(homeViewModel.pendingWineChange.value)
+    }
+
+    private fun postScrollToPendingWine() {
+        _binding?.wineList?.post {
+            if (_binding != null) scrollToPendingWine()
         }
     }
 
@@ -149,16 +222,23 @@ class FragmentWines : Fragment(R.layout.fragment_wines) {
         }
     }
 
-    private fun setListeners() {
+    private fun setupListeners() {
         binding.emptyState.setOnActionClickListener {
             navigator.navigate(HomeRoute.AddWine(countyId), requireParentFragment())
         }
     }
 
     override fun onDestroyView() {
+        binding.wineList.removeOnScrollListener(wineScrollListener)
         super.onDestroyView()
         binding.wineList.adapter = null
+        wineAdapter = null
         _binding = null
+    }
+
+    override fun onResume() {
+        super.onResume()
+        postScrollToPendingWine()
     }
 
     companion object {

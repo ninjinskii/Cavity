@@ -7,35 +7,76 @@ import androidx.core.content.res.ResourcesCompat
 import androidx.core.os.bundleOf
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.louis.app.cavity.R
 import com.louis.app.cavity.databinding.FragmentPieBinding
-import com.louis.app.cavity.db.dao.Stat
-import com.louis.app.cavity.ui.stats.widget.PieView
+import com.louis.app.cavity.domain.stats.InventoryStatFilter
+import com.louis.app.cavity.domain.stats.StatGroupBy
 import com.louis.app.cavity.util.setVisible
-import kotlinx.coroutines.Dispatchers.Default
-import kotlinx.coroutines.Dispatchers.Main
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class FragmentPie : Fragment(R.layout.fragment_pie) {
     private var _binding: FragmentPieBinding? = null
     private val binding get() = _binding!!
     private val statsViewModel: StatsViewModel by viewModels(
-        ownerProducer = { requireParentFragment() }
+        ownerProducer = { requireParentFragment() },
+        extrasProducer = { requireParentFragment().defaultViewModelCreationExtras },
+        factoryProducer = { StatsViewModel.Factory }
     )
-    private var viewPagerPosition: Int = 0
+
+    // Support android api < 33
+    @Suppress("DEPRECATION")
+    private val statGroupBy by lazy {
+        requireArguments().getSerializable(STAT_GROUP_BY)!! as StatGroupBy
+    }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         _binding = FragmentPieBinding.bind(view)
-
-        viewPagerPosition = requireArguments().getInt(VIEW_PAGER_POSITION)
         binding.title.text = requireContext().getString(requireArguments().getInt(TITLE_RES))
 
         setListeners()
-        observe()
-        maybeShowYearPicker()
+        disableParentLayoutAnimations()
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    statsViewModel.screenState.collectLatest { state ->
+                        with(binding) {
+                            toggleGivenBottle.setVisible(state.showIncludeGivenBottlesOption)
+                            givenBottle.setVisible(state.showIncludeGivenBottlesOption)
+                        }
+                    }
+                }
+
+                launch {
+                    statsViewModel.pageState(statGroupBy).collectLatest { state ->
+                        binding.update(state)
+                    }
+                }
+
+                launch {
+                    statsViewModel.pieResults(statGroupBy).collectLatest {
+                        binding.pieView.setPieSlices(it, anim = true)
+                    }
+                }
+
+                launch {
+                    statsViewModel.pieComparisons(statGroupBy).collectLatest {
+                        binding.comparisonPieView.setPieSlices(it, anim = true)
+                    }
+                }
+
+                launch {
+                    statsViewModel.totalBottlesCount(statGroupBy).collectLatest {
+                        binding.total.text = resources.getString(R.string.total, it)
+                    }
+                }
+            }
+        }
     }
 
     private fun setListeners() {
@@ -46,15 +87,8 @@ class FragmentPie : Fragment(R.layout.fragment_pie) {
                 return@addOnButtonCheckedListener
             }
 
-            statsViewModel.setShouldShowYearPicker(checkedId != R.id.buttonStock)
-
-            val stockType = when (checkedId) {
-                R.id.buttonReplenishments -> StatType.REPLENISHMENTS
-                R.id.buttonConsumptions -> StatType.CONSUMPTIONS
-                else /* R.id.buttonStock */ -> StatType.STOCK
-            }
-
-            statsViewModel.setStatType(viewPagerPosition, stockType)
+            val statFilter = InventoryStatFilter.fromButtonId(checkedId)
+            statsViewModel.setStatFilter(statGroupBy, statFilter)
         }
 
         binding.toggleGivenBottle.apply {
@@ -65,7 +99,7 @@ class FragmentPie : Fragment(R.layout.fragment_pie) {
             )
 
             setOnCheckedChangeListener { _, isChecked ->
-                statsViewModel.setIncludeGifts(viewPagerPosition, isChecked)
+                statsViewModel.setIncludeGifts(statGroupBy, isChecked)
             }
         }
 
@@ -74,57 +108,26 @@ class FragmentPie : Fragment(R.layout.fragment_pie) {
         }
     }
 
-    private fun observe() {
-        statsViewModel.currentItemPosition.observe(viewLifecycleOwner) {
-            if (it == viewPagerPosition) {
-                maybeShowYearPicker()
-            }
-        }
-
-        statsViewModel.results[viewPagerPosition].observe(viewLifecycleOwner) {
-            updatePieData(binding.pieView, it)
-        }
-
-        statsViewModel.comparison.observe(viewLifecycleOwner) {
-            with(binding) {
-                comparisonPieView.setVisible(it)
-                comparisonText.setVisible(it)
-                buttonGroupSwitchStat.setVisible(!it)
-            }
-        }
-
-        statsViewModel.comparisonDetails.observe(viewLifecycleOwner) {
-            updatePieData(binding.comparisonPieView, it)
-        }
-
-        statsViewModel.comparisonText.observe(viewLifecycleOwner) {
-            binding.comparisonText.text = it
-        }
-
-        statsViewModel.details.observe(viewLifecycleOwner) { stats ->
-            lifecycleScope.launch(Default) {
-                val total = stats.sumOf { it.count }
-
-                withContext(Main) {
-                    binding.total.text = resources.getString(R.string.total, total)
-                }
-            }
-        }
-
-        statsViewModel.showYearSpanOptions.observe(viewLifecycleOwner) {
-            binding.toggleGivenBottle.setVisible(it)
-            binding.givenBottle.setVisible(it)
-        }
+    /**
+     * Prevents ViewPager exception when both view pager and a view are doing animations
+     * at the same time
+     */
+    private fun disableParentLayoutAnimations() {
+        binding.root.layoutTransition?.setAnimateParentHierarchy(false)
     }
 
-    private fun maybeShowYearPicker() {
-        statsViewModel.setShouldShowYearPicker(
-            binding.buttonGroupSwitchStat.checkedButtonId != R.id.buttonStock
+    private fun FragmentPieBinding.update(state: StatPageUiState) {
+        val comparisonStart = if (state.statsTimeSpan.year != 0)
+            state.statsTimeSpan.year.toString()
+        else
+            requireContext().getString(R.string.combined)
+
+        comparisonText.text = getString(
+            R.string.comparison, comparisonStart, state.comparisonTimeSpan.year.toString()
         )
-    }
-
-    private fun updatePieData(pieView: PieView, stats: List<Stat>) {
-        pieView.setPieSlices(stats, anim = true)
+        comparisonPieView.setVisible(state.comparisonEnabled)
+        comparisonText.setVisible(state.comparisonEnabled)
+        buttonGroupSwitchStat.setVisible(!state.comparisonEnabled)
     }
 
     override fun onDestroyView() {
@@ -133,19 +136,17 @@ class FragmentPie : Fragment(R.layout.fragment_pie) {
     }
 
     companion object {
-        private const val TITLE_RES = "com.louis.app.cavity.ui.home.FragmentWines.TITLE_RES"
-        private const val VIEW_PAGER_POSITION =
-            "com.louis.app.cavity.ui.home.FragmentWines.VIEW_PAGER_POSITION"
+        private const val TITLE_RES = "com.louis.app.cavity.ui.home.FragmentPie.TITLE_RES"
+        private const val STAT_GROUP_BY = "com.louis.app.cavity.ui.home.FragmentPie.STAT_GROUP_BY"
 
         // Used by StatsPagerAdapter
-        fun newInstance(pagerPosition: Int, @StringRes titleRes: Int): FragmentPie {
+        fun newInstance(statGroupBy: StatGroupBy, @StringRes titleRes: Int): FragmentPie {
             return FragmentPie().apply {
                 arguments = bundleOf(
-                    VIEW_PAGER_POSITION to pagerPosition,
+                    STAT_GROUP_BY to statGroupBy,
                     TITLE_RES to titleRes
                 )
             }
         }
     }
 }
-

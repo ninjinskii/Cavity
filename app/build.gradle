@@ -28,7 +28,7 @@ android {
             }
         }
 
-        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner "com.louis.app.testcavity.CavityTestRunner"
     }
 
     buildTypes {
@@ -51,6 +51,10 @@ android {
         viewBinding true
         buildConfig true
     }
+
+    testOptions {
+        animationsDisabled true
+    }
 }
 
 dependencies {
@@ -62,6 +66,9 @@ dependencies {
     def work_version = "2.10.5"
 
     implementation fileTree(dir: "libs", include: ["*.jar"])
+
+    // Keep Room's migration tooling and AndroidX serialization runtime binary-compatible.
+    implementation platform("org.jetbrains.kotlinx:kotlinx-serialization-bom:1.8.1")
 
     // Ktx core
     implementation "androidx.core:core-ktx:1.17.0"
@@ -76,7 +83,10 @@ dependencies {
     testImplementation "junit:junit:4.13.2"
     androidTestImplementation "androidx.test.ext:junit-ktx:1.1.5"
     androidTestImplementation "androidx.test:runner:1.5.2"
-    implementation 'androidx.test:monitor:1.6.1'
+    androidTestImplementation "androidx.test:rules:1.5.0"
+    androidTestImplementation "androidx.test.espresso:espresso-core:3.5.1"
+    androidTestImplementation "androidx.test.espresso:espresso-contrib:3.5.1"
+    androidTestImplementation "androidx.test:monitor:1.6.1"
 
     // RecyclerView
     implementation "androidx.recyclerview:recyclerview:1.4.0"
@@ -133,6 +143,9 @@ dependencies {
 
     // Work Manager
     implementation "androidx.work:work-runtime-ktx:$work_version"
+
+    // Data Store
+    implementation "androidx.datastore:datastore-preferences:1.2.1"
 
     // Sentry
     implementation "io.sentry:sentry-android:8.23.0"

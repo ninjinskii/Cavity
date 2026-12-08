@@ -13,7 +13,7 @@ import com.google.android.material.transition.MaterialElevationScale
 import com.google.android.material.transition.MaterialFadeThrough
 import com.google.android.material.transition.MaterialSharedAxis
 import com.louis.app.cavity.R
-import com.louis.app.cavity.domain.error.SentryErrorReporter
+import com.louis.app.cavity.domain.error.ErrorReporterFactory
 import com.louis.app.cavity.util.requireThemeColor
 
 class MaterialTransitionHelper(private val fragment: Fragment) {
@@ -129,7 +129,7 @@ class MaterialTransitionHelper(private val fragment: Fragment) {
                 // Then, try to resolve as a color attribute
                 context.requireThemeColor(resId)
             } catch (e: IllegalArgumentException) {
-                SentryErrorReporter.getInstance(context).run {
+                ErrorReporterFactory.create(context).run {
                     captureMessage(
                         "Failed to resolve color or attr $resId for material container" +
                                 " transform. Defaulting to Color.TRANSPARENT"

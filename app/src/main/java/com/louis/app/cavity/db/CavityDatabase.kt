@@ -5,6 +5,9 @@ import androidx.room.AutoMigration
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.annotation.VisibleForTesting
 import com.louis.app.cavity.db.dao.*
 import com.louis.app.cavity.model.*
 
@@ -26,7 +29,7 @@ import com.louis.app.cavity.model.*
         TastingAction::class,
         TagXBottle::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
@@ -63,13 +66,69 @@ abstract class CavityDatabase : RoomDatabase() {
             }
         }
 
+        @VisibleForTesting(otherwise = VisibleForTesting.NONE)
+        fun installInstanceForTesting(database: CavityDatabase) {
+            synchronized(this) {
+                instance = database
+            }
+        }
+
         private fun buildDatabase(context: Context): CavityDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 CavityDatabase::class.java,
                 "cavity.db"
             )
+                .addMigrations(MIGRATION_4_5)
                 .build()
+        }
+
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val legacyBottleIds = mutableListOf<Long>()
+                db.query("SELECT id FROM bottle WHERE id < 0").use { cursor ->
+                    while (cursor.moveToNext()) {
+                        legacyBottleIds += cursor.getLong(0)
+                    }
+                }
+
+                legacyBottleIds.forEach { legacyBottleId ->
+                    db.execSQL(
+                        """
+                            INSERT INTO bottle (
+                                wine_id, vintage, apogee, is_favorite, price, currency,
+                                other_info, buy_location, buy_date, tasting_taste_comment,
+                                bottle_size, pdf_path, storage_location, alcohol, consumed, tasting_id
+                            )
+                            SELECT
+                                wine_id, vintage, apogee, is_favorite, price, currency,
+                                other_info, buy_location, buy_date, tasting_taste_comment,
+                                bottle_size, pdf_path, storage_location, alcohol, consumed, tasting_id
+                            FROM bottle WHERE id = ?
+                        """.trimIndent(),
+                        arrayOf(legacyBottleId)
+                    )
+
+                    val generatedBottleId = db.query("SELECT last_insert_rowid()").use { cursor ->
+                        check(cursor.moveToFirst())
+                        cursor.getLong(0)
+                    }
+
+                    listOf(
+                        "q_grape",
+                        "f_review",
+                        "history_entry",
+                        "tasting_action",
+                        "tag_bottle_xref"
+                    ).forEach { table ->
+                        db.execSQL(
+                            "UPDATE $table SET bottle_id = ? WHERE bottle_id = ?",
+                            arrayOf(generatedBottleId, legacyBottleId)
+                        )
+                    }
+                    db.execSQL("DELETE FROM bottle WHERE id = ?", arrayOf(legacyBottleId))
+                }
+            }
         }
     }
 }

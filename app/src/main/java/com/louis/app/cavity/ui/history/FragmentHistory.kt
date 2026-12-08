@@ -12,9 +12,10 @@ import androidx.core.view.marginStart
 import androidx.core.view.updatePadding
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.fragment.findNavController
-import androidx.navigation.fragment.navArgs
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.bumptech.glide.Glide
@@ -38,9 +39,10 @@ import com.louis.app.cavity.util.*
 import kotlin.math.max
 import kotlin.math.min
 import androidx.core.net.toUri
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 
 class FragmentHistory : Fragment(R.layout.fragment_history) {
@@ -48,8 +50,7 @@ class FragmentHistory : Fragment(R.layout.fragment_history) {
     private var bottomSheetBehavior: BottomSheetBehavior<ConstraintLayout>? = null
     private var _binding: FragmentHistoryBinding? = null
     private val binding get() = _binding!!
-    private val historyViewModel: HistoryViewModel by viewModels()
-    private val args: FragmentHistoryArgs by navArgs()
+    private val historyViewModel: HistoryViewModel by viewModels { HistoryViewModel.Factory }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
@@ -66,11 +67,6 @@ class FragmentHistory : Fragment(R.layout.fragment_history) {
             state = BottomSheetBehavior.STATE_HIDDEN
             isHideable = true
             isFitToContents = true
-        }
-
-        // Don't reapply external filters on configuration change
-        if (savedInstanceState == null) {
-            historyViewModel.applyExternalFilters(args.wineId, args.bottleId, args.tastingLog)
         }
 
         applyInsets()
@@ -163,35 +159,88 @@ class FragmentHistory : Fragment(R.layout.fragment_history) {
         }
     }
 
+    private suspend fun scrollToHistoryEntry(event: HistoryEvent.ScrollTo) {
+        if (event.filter != historyViewModel.filterFlow.value) return
+
+        val entryIndex = event.entryIndex
+        val jumpThreshold = 5
+        val list = binding.historyEntryList
+        val adapter = list.adapter as HistoryRecyclerAdapter
+        val layout = list.layoutManager as LinearLayoutManager
+        val snapshot = adapter.snapshot()
+        val entryCount = snapshot.items.count { it is HistoryUiModel.EntryModel }
+        val indexInLoadedEntries = entryIndex - snapshot.placeholdersBefore
+
+        if (indexInLoadedEntries !in 0 until entryCount) {
+            // Access a placeholder near the target so Paging can load around it.
+            val separatorCount = snapshot.items.size - entryCount
+            val nearbyPosition = when {
+                indexInLoadedEntries < 0 -> (entryIndex + jumpThreshold).coerceAtMost(snapshot.placeholdersBefore - 1)
+                else -> (entryIndex + separatorCount - jumpThreshold)
+                    .coerceAtLeast(snapshot.placeholdersBefore + snapshot.items.size)
+            }
+            if (nearbyPosition !in 0 until snapshot.size) return
+
+            list.stopScroll()
+            layout.scrollToPositionWithOffset(nearbyPosition, 0)
+        }
+
+        // Separators change adapter positions as pages arrive.
+        val target = adapter.onPagesUpdatedFlow
+            .onStart { emit(Unit) }
+            .combine(historyViewModel.filterFlow) { _, filter ->
+                val current = adapter.snapshot()
+                var index = current.placeholdersBefore
+                val itemIndex = current.items.indexOfFirst {
+                    it is HistoryUiModel.EntryModel && index++ == entryIndex
+                }
+                val position = if (itemIndex >= 0) {
+                    val previousItem = current.items.getOrNull(itemIndex - 1)
+                    val headerOffset = if (previousItem is HistoryUiModel.HeaderModel) 1 else 0
+                    current.placeholdersBefore + itemIndex - headerOffset
+                } else {
+                    null
+                }
+                filter to position
+            }
+            .first { (filter, position) -> filter != event.filter || position != null }
+
+        val (filter, position) = target
+        if (filter != event.filter || position == null) return
+
+        val scroller = JumpSmoothScroller(requireContext(), jumpThreshold)
+        scroller.targetPosition = position
+        layout.startSmoothScroll(scroller)
+    }
+
     private fun observe() {
-        historyViewModel.scrollTo.observe(viewLifecycleOwner) {
-            it.getContentIfNotHandled()?.let { pos ->
-                val scroller = JumpSmoothScroller(requireContext(), jumpThreshold = 5)
-                scroller.targetPosition = pos
-                binding.historyEntryList.layoutManager?.startSmoothScroll(scroller)
-            }
-        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    historyViewModel.event.collectLatest { event ->
+                        when (event) {
+                            is HistoryEvent.ScrollTo -> scrollToHistoryEntry(event)
+                            is HistoryEvent.ShowDatePicker -> showDatePicker(event.oldestEntryDate)
+                        }
+                    }
+                }
+                launch {
+                    historyViewModel.selectedEntry.collect(::bindBottomSheet)
+                }
+                launch {
+                    historyViewModel.filterFlow.collect { filter ->
+                        val externalFilterEnabled =
+                            filter !is HistoryFilter.NoFilter && filter !is HistoryFilter.TypeFilter
 
-        historyViewModel.selectedEntry.observe(viewLifecycleOwner) {
-            bindBottomSheet(it)
-        }
-
-        historyViewModel.showDatePicker.observe(viewLifecycleOwner) {
-            it?.getContentIfNotHandled()?.let { oldestEntryDate ->
-                showDatePicker(oldestEntryDate)
-            }
-        }
-
-        historyViewModel.filter.observe(viewLifecycleOwner) {
-            val externalFilterEnabled =
-                it !is HistoryFilter.NoFilter && it !is HistoryFilter.TypeFilter
-
-            with(binding) {
-                externalFilter.text = getText(it.getDisplayTextResId())
-                filterScrollView.isScrollEnabled = !externalFilterEnabled
-                filterChipGroup.setVisible(!externalFilterEnabled, invisible = true)
-                externalFilter.setVisible(externalFilterEnabled)
-                externalFilterIcon.setVisible(externalFilterEnabled)
+                        with(binding) {
+                            externalFilter.text = getText(filter.getDisplayTextResId())
+                            filterScrollView.isScrollEnabled = !externalFilterEnabled
+                            filterChipGroup.setVisible(!externalFilterEnabled, invisible = true)
+                            externalFilter.setVisible(externalFilterEnabled)
+                            externalFilterIcon.setVisible(externalFilterEnabled)
+                        }
+                    }
+                }
             }
         }
     }

@@ -15,6 +15,7 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.shape.MaterialShapeDrawable
 import com.louis.app.cavity.R
+import java.lang.IllegalStateException
 import kotlin.math.pow
 
 class ScrollableTab @JvmOverloads constructor(
@@ -27,6 +28,7 @@ class ScrollableTab @JvmOverloads constructor(
     private val snapHelper: LinearSnapHelper
     private val layoutManager = LinearLayoutManager(context, HORIZONTAL, false)
     private var viewPager: ViewPager2? = null
+    private var observedAdapter: Adapter<*>? = null
     private var isRVScrolling = true
     private var pagerInitiatedScroll = false
     private var pageChangeListener: ((position: Int) -> Unit)? = null
@@ -34,6 +36,46 @@ class ScrollableTab @JvmOverloads constructor(
     private var selectedColor = Color.WHITE
     private var unSelectedColor = Color.GRAY
     private var position = 0
+    private var lengthRatio = 1f
+
+    private val adapterObserver = object : AdapterDataObserver() {
+        override fun onItemRangeRemoved(positionStart: Int, itemCount: Int) {
+            forceViewColorUpdate()
+        }
+
+        override fun onItemRangeInserted(positionStart: Int, itemCount: Int) {
+            forceViewColorUpdate()
+        }
+    }
+
+    private var pagerObserver = object : ViewPager2.OnPageChangeCallback() {
+        override fun onPageScrollStateChanged(state: Int) {
+            if (state == ViewPager2.SCROLL_STATE_DRAGGING) {
+                isRVScrolling = false
+                pagerInitiatedScroll = true
+            }
+        }
+
+        override fun onPageScrolled(
+            position: Int,
+            positionOffset: Float,
+            positionOffsetPixels: Int
+        ) {
+            if (!isRVScrolling) {
+                layoutManager.scrollToPositionWithOffset(
+                    position,
+                    ((-positionOffsetPixels * lengthRatio) / 2).toInt()
+                )
+            }
+        }
+
+        override fun onPageSelected(position: Int) {
+            isRVScrolling = !pagerInitiatedScroll
+            pagerInitiatedScroll = false
+            smoothScrollToPosition(position)
+            pageChangeListener?.invoke(position)
+        }
+    }
 
     init {
         context.obtainStyledAttributes(attrs, R.styleable.ScrollableTab).use {
@@ -91,17 +133,14 @@ class ScrollableTab @JvmOverloads constructor(
     }
 
     override fun setAdapter(adapter: Adapter<*>?) {
+        if (observedAdapter === adapter) {
+            return
+        }
+
+        observedAdapter?.unregisterAdapterDataObserver(adapterObserver)
         super.setAdapter(adapter)
-
-        adapter?.registerAdapterDataObserver(object : AdapterDataObserver() {
-            override fun onItemRangeRemoved(positionStart: Int, itemCount: Int) {
-                forceViewColorUpdate()
-            }
-
-            override fun onItemRangeInserted(positionStart: Int, itemCount: Int) {
-                forceViewColorUpdate()
-            }
-        })
+        adapter?.registerAdapterDataObserver(adapterObserver)
+        observedAdapter = adapter
     }
 
     override fun setElevation(elevation: Float) {
@@ -148,9 +187,9 @@ class ScrollableTab @JvmOverloads constructor(
             return
         }
 
+        this.viewPager?.unregisterOnPageChangeCallback(pagerObserver)
         this.viewPager = viewPager
 
-        var lengthRatio = 1f
 
         // Some adjustments need to be done if ViewPage scrolling distance is not the same as ScrollableTab width
         if (viewPager.orientation == ViewPager2.ORIENTATION_VERTICAL) {
@@ -159,34 +198,7 @@ class ScrollableTab @JvmOverloads constructor(
             lengthRatio = tabWidth / viewPagerHeight
         }
 
-        viewPager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
-            override fun onPageScrollStateChanged(state: Int) {
-                if (state == ViewPager2.SCROLL_STATE_DRAGGING) {
-                    isRVScrolling = false
-                    pagerInitiatedScroll = true
-                }
-            }
-
-            override fun onPageScrolled(
-                position: Int,
-                positionOffset: Float,
-                positionOffsetPixels: Int
-            ) {
-                if (!isRVScrolling) {
-                    layoutManager.scrollToPositionWithOffset(
-                        position,
-                        ((-positionOffsetPixels * lengthRatio) / 2).toInt()
-                    )
-                }
-            }
-
-            override fun onPageSelected(position: Int) {
-                isRVScrolling = !pagerInitiatedScroll
-                pagerInitiatedScroll = false
-                smoothScrollToPosition(position)
-                pageChangeListener?.invoke(position)
-            }
-        })
+        viewPager.registerOnPageChangeCallback(pagerObserver)
     }
 
     fun moveToView(view: View) {
@@ -200,7 +212,7 @@ class ScrollableTab @JvmOverloads constructor(
     private fun colorView(child: View, scaleValue: Float) {
         val percent = (scaleValue - 1) / 1f
         val color = ArgbEvaluator().evaluate(percent, unSelectedColor, selectedColor) as Int
-        child.findViewById<TextView>(R.id.county)
+        child.findViewById<TextView>(R.id.tabAdapterItemName)
             .setTextColor(color)
     }
 
@@ -222,7 +234,10 @@ class ScrollableTab @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
-        this.pageChangeListener = null
+        viewPager?.unregisterOnPageChangeCallback(pagerObserver)
+        observedAdapter?.unregisterAdapterDataObserver(adapterObserver)
+        observedAdapter = null
+        pageChangeListener = null
         viewPager = null
     }
 }

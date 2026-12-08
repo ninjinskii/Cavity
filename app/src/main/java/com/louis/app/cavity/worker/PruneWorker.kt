@@ -1,11 +1,11 @@
-package com.louis.app.cavity.domain.worker
+package com.louis.app.cavity.worker
 
 import android.app.Application
 import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.louis.app.cavity.domain.repository.AccountRepository
-import com.louis.app.cavity.domain.error.SentryErrorReporter
+import com.louis.app.cavity.domain.error.ErrorReporterFactory
 import com.louis.app.cavity.network.response.ApiResponse
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.launch
@@ -13,7 +13,7 @@ import kotlinx.coroutines.withContext
 
 class PruneWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     private val accountRepository = AccountRepository.getInstance(context as Application)
-    private val errorReporter = SentryErrorReporter.getInstance(context)
+    private val errorReporter = ErrorReporterFactory.create(context)
 
     override suspend fun doWork(): Result {
         return try {

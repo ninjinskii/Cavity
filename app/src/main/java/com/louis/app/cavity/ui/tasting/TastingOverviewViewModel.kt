@@ -2,55 +2,66 @@ package com.louis.app.cavity.ui.tasting
 
 import android.app.Application
 import android.content.Context
-import androidx.lifecycle.*
-import com.louis.app.cavity.domain.repository.WineRepository
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.louis.app.cavity.db.dao.BoundedTasting
+import com.louis.app.cavity.db.dao.BottleWithTastingActions
 import com.louis.app.cavity.domain.history.HistoryEntryType
 import com.louis.app.cavity.domain.repository.BottleRepository
 import com.louis.app.cavity.domain.repository.HistoryRepository
 import com.louis.app.cavity.domain.repository.TastingRepository
+import com.louis.app.cavity.domain.repository.WineRepository
 import com.louis.app.cavity.model.Bottle
 import com.louis.app.cavity.model.HistoryEntry
 import com.louis.app.cavity.model.TastingAction
 import com.louis.app.cavity.ui.notifications.NotificationBuilder
-import com.louis.app.cavity.util.Event
-import com.louis.app.cavity.util.postOnce
 import com.louis.app.cavity.util.toInt
 import kotlinx.coroutines.Dispatchers.IO
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-class TastingOverviewViewModel(app: Application) : AndroidViewModel(app) {
-    private val wineRepository = WineRepository.getInstance(app)
-    private val bottleRepository = BottleRepository.getInstance(app)
-    private val historyRepository = HistoryRepository.getInstance(app)
-    private val tastingRepository = TastingRepository.getInstance(app)
+sealed interface TastingOverviewEvent {
+    data object TastingConfirmed : TastingOverviewEvent
+}
 
-    private val tastingId = MutableLiveData<Long>(0)
+@OptIn(ExperimentalCoroutinesApi::class)
+class TastingOverviewViewModel(
+    app: Application,
+    private val wineRepository: WineRepository,
+    private val bottleRepository: BottleRepository,
+    private val historyRepository: HistoryRepository,
+    private val tastingRepository: TastingRepository,
+    savedStateHandle: SavedStateHandle
+) : AndroidViewModel(app) {
 
-    private val _tastingConfirmed = MutableLiveData<Event<Unit>>()
-    val tastingConfirmed: LiveData<Event<Unit>>
-        get() = _tastingConfirmed
+    private val tastingId = savedStateHandle.getStateFlow(TASTING_ID_KEY, -1L)
+    private val _event = Channel<TastingOverviewEvent>(Channel.BUFFERED)
+    val event = _event.receiveAsFlow()
 
-    val bottles =
-        tastingId.switchMap { tastingRepository.getBottlesWithTastingActionsForTasting(it) }
-
-    fun start(tastingId: Long) {
-        this.tastingId.value = tastingId
-    }
+    val bottles: StateFlow<List<BottleWithTastingActions>> = tastingId
+        .flatMapLatest(tastingRepository::getBottlesWithTastingActionsForTasting)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun setActionIsChecked(tastingAction: TastingAction, isChecked: Boolean) {
-        tastingAction.done = isChecked.toInt()
-
         viewModelScope.launch(IO) {
-            tastingRepository.updateTastingAction(tastingAction)
+            tastingRepository.updateTastingAction(tastingAction.copy(done = isChecked.toInt()))
         }
     }
 
     fun updateBottleTasting(bottle: Bottle, tastingId: Long?) {
-        bottle.tastingId = tastingId
-
         viewModelScope.launch(IO) {
-            bottleRepository.updateBottle(bottle)
+            bottleRepository.updateBottle(bottle.copy(tastingId = tastingId))
         }
     }
 
@@ -80,14 +91,13 @@ class TastingOverviewViewModel(app: Application) : AndroidViewModel(app) {
     fun confirmTasting() {
         viewModelScope.launch(IO) {
             val boundedTasting =
-                tastingRepository.getBoundedTastingById(tastingId.value ?: 0) ?: return@launch
+                tastingRepository.getBoundedTastingById(tastingId.value) ?: return@launch
 
-            boundedTasting.tasting.done = true
-            tastingRepository.updateTasting(boundedTasting.tasting)
+            tastingRepository.updateTasting(boundedTasting.tasting.copy(done = true))
 
             updateStocks(boundedTasting)
 
-            _tastingConfirmed.postOnce(Unit)
+            emitEvent(TastingOverviewEvent.TastingConfirmed)
         }
     }
 
@@ -115,5 +125,27 @@ class TastingOverviewViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             }
+    }
+
+    private fun emitEvent(event: TastingOverviewEvent) {
+        _event.trySend(event)
+    }
+
+    companion object {
+        private const val TASTING_ID_KEY = "tastingId"
+
+        val Factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                TastingOverviewViewModel(
+                    app = app,
+                    wineRepository = WineRepository.getInstance(app),
+                    bottleRepository = BottleRepository.getInstance(app),
+                    historyRepository = HistoryRepository.getInstance(app),
+                    tastingRepository = TastingRepository.getInstance(app),
+                    savedStateHandle = createSavedStateHandle()
+                )
+            }
+        }
     }
 }

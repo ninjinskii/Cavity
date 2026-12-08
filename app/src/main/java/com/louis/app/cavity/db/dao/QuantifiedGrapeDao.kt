@@ -1,10 +1,12 @@
 package com.louis.app.cavity.db.dao
 
-import androidx.lifecycle.LiveData
 import androidx.room.*
+import com.louis.app.cavity.domain.stats.QGrapeAndGrape
+import com.louis.app.cavity.domain.stats.Stat
 import com.louis.app.cavity.model.Grape
 import com.louis.app.cavity.model.QGrape
 import com.louis.app.cavity.util.ColorUtil
+import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface QuantifiedGrapeDao {
@@ -29,7 +31,7 @@ interface QuantifiedGrapeDao {
 
     @Transaction
     @Query("SELECT * FROM q_grape WHERE bottle_id=:bottleId ORDER BY percentage DESC")
-    fun getQGrapesAndGrapeForBottle(bottleId: Long): LiveData<List<QGrapeAndGrape>>
+    fun getQGrapesAndGrapeForBottle(bottleId: Long): Flow<List<QGrapeAndGrape>>
 
     @Transaction
     @Query("SELECT * FROM q_grape WHERE bottle_id=:bottleId")
@@ -40,33 +42,6 @@ interface QuantifiedGrapeDao {
 
     @Query("DELETE FROM q_grape")
     suspend fun deleteAll()
-}
-
-data class QGrapeAndGrape(
-    @Embedded val qGrape: QGrape,
-    @Relation(
-        entity = Grape::class,
-        parentColumn = "grape_id",
-        entityColumn = "id",
-        projection = ["name"]
-    )
-    val grapeName: String
-) :
-    Stat {
-    @Ignore
-    override val percentage = qGrape.percentage.toFloat()
-
-    @Ignore
-    override val count = -1
-
-    @Ignore
-    override val label = grapeName
-
-    @Ignore
-    override val color = ColorUtil.next()
-
-    @Ignore
-    override val bottleIds = emptyList<Long>()
 }
 
 

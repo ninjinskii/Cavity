@@ -1,21 +1,25 @@
 package com.louis.app.cavity.ui.addbottle.viewmodel
 
+import android.os.Parcelable
+import androidx.lifecycle.SavedStateHandle
 import com.louis.app.cavity.model.Bottle
+import com.louis.app.cavity.util.save
+import kotlinx.parcelize.Parcelize
 
-class DateManager(private val editedBottle: Bottle?) {
-    private var buyDateTimestamp = System.currentTimeMillis()
+class DateManager(private val savedStateHandle: SavedStateHandle) {
+    private var savedBuyDateTimestamp: Long? by savedStateHandle save BUY_DATE_KEY
 
-    var partialBottle: Step1Bottle? = null
+    var partialBottle: Step1Bottle? by savedStateHandle save PARTIAL_BOTTLE_KEY
         private set
 
-    init {
-        editedBottle?.let {
-            setBuyDate(it.buyDate)
+    fun loadEditedBottle(bottle: Bottle) {
+        if (!savedStateHandle.contains(BUY_DATE_KEY)) {
+            setBuyDate(bottle.buyDate)
         }
     }
 
     fun setBuyDate(timestamp: Long) {
-        buyDateTimestamp = timestamp
+        savedBuyDateTimestamp = timestamp
     }
 
     fun submitDates(
@@ -27,19 +31,18 @@ class DateManager(private val editedBottle: Bottle?) {
         location: String
     ) {
         partialBottle = Step1Bottle(
-            editedBottle?.id ?: 0,
             vintage,
             apogee,
             count,
             price,
             currency,
             location,
-            buyDateTimestamp
+            savedBuyDateTimestamp ?: System.currentTimeMillis()
         )
     }
 
+    @Parcelize
     data class Step1Bottle(
-        val id: Long,
         val vintage: Int,
         val apogee: Int?,
         val count: Int,
@@ -47,5 +50,10 @@ class DateManager(private val editedBottle: Bottle?) {
         val currency: String,
         val location: String,
         val buyDate: Long
-    )
+    ) : Parcelable
+
+    companion object {
+        private const val BUY_DATE_KEY = "addBottle.buyDate"
+        private const val PARTIAL_BOTTLE_KEY = "addBottle.step1"
+    }
 }

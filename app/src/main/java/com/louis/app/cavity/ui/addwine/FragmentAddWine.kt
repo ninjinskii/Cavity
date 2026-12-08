@@ -12,21 +12,20 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnPreDraw
 import androidx.core.view.updatePadding
 import androidx.fragment.app.Fragment
-import androidx.fragment.app.activityViewModels
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.fragment.navArgs
 import com.bumptech.glide.Glide
-import com.google.android.material.chip.Chip
 import com.louis.app.cavity.R
 import com.louis.app.cavity.databinding.FragmentAddWineBinding
 import com.louis.app.cavity.model.County
+import com.louis.app.cavity.model.WineColor
 import com.louis.app.cavity.ui.ActivityMain
 import com.louis.app.cavity.ui.ChipLoader
 import com.louis.app.cavity.ui.SimpleInputDialog
-import com.louis.app.cavity.ui.manager.AddItemViewModel
 import com.louis.app.cavity.util.*
 import androidx.core.net.toUri
+import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.louis.app.cavity.ui.home.FragmentHome.Companion.ADD_WINE_RESULT_KEY
@@ -35,6 +34,9 @@ import com.louis.app.cavity.ui.navigation.navigateUp
 import com.louis.app.cavity.ui.navigation.fragmentResultListener
 import com.louis.app.cavity.ui.navigation.navigate
 import com.louis.app.cavity.ui.navigation.putFragmentResult
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.parcelize.Parcelize
 
@@ -42,9 +44,9 @@ class FragmentAddWine : Fragment(R.layout.fragment_add_wine) {
     private lateinit var pickImage: ActivityResultLauncher<Array<String>>
     private var _binding: FragmentAddWineBinding? = null
     private val binding get() = _binding!!
-    private val addItemViewModel: AddItemViewModel by activityViewModels()
-    private val addWineViewModel: AddWineViewModel by viewModels()
+    private val addWineViewModel: AddWineViewModel by viewModels { AddWineViewModel.Factory }
     private val args: FragmentAddWineArgs by navArgs()
+    private lateinit var namingAdapter: ArrayAdapter<String>
 
     companion object {
         const val CAMERA_RESULT_KEY = "com.louis.app.cavity.ui.CAMERA_RESULT_KEY"
@@ -57,9 +59,6 @@ class FragmentAddWine : Fragment(R.layout.fragment_add_wine) {
             onImageSelected(imageUri)
         }
 
-        if (savedInstanceState == null) {
-            addWineViewModel.start(args.editedWineId)
-        }
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -71,32 +70,16 @@ class FragmentAddWine : Fragment(R.layout.fragment_add_wine) {
 
         setupNavigation(binding.appBar.toolbar)
 
-        addWineViewModel.setCountyId(args.countyId)
-
         if (args.editedWineId != 0L) {
             binding.appBar.toolbar.title = getString(R.string.edit_wine_title)
         }
 
-        viewLifecycleOwner.lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                addWineViewModel.event.collect {
-                    when (it) {
-                        is AddWineEvent.WineChange -> {
-                            val result = Result(it.wine.id, it.wine.countyId)
-                            putFragmentResult(ADD_WINE_RESULT_KEY, result)
-                            navigateUp()
-                        }
-                    }
-                }
-            }
-        }
-
         applyInsets()
         listenForCameraResult()
-        inflateChips()
-        initDropdown()
+        setupDropdown()
         setListeners()
-        observe()
+        setFormListeners()
+        observeUi()
     }
 
     private fun applyInsets() {
@@ -114,42 +97,90 @@ class FragmentAddWine : Fragment(R.layout.fragment_add_wine) {
     private fun listenForCameraResult() {
         fragmentResultListener<FragmentCamera.Result>(CAMERA_RESULT_KEY) { result ->
             result?.let {
-                addWineViewModel.setImage(it.imageUri)
+                addWineViewModel.onImageChanged(it.imageUri)
             }
         }
     }
 
-    private fun inflateChips() {
-        addWineViewModel.getAllCounties().observe(viewLifecycleOwner) {
-            binding.buttonAddCountyIfEmpty.setVisible(it.isEmpty())
+    private fun setupDropdown() {
+        namingAdapter = ArrayAdapter(requireContext(), R.layout.item_naming)
+        binding.naming.setAdapter(namingAdapter)
+    }
 
-            val newCountyAdded = binding.countyChipGroup.childCount == it.size - 1
-            val newCountyId = if (newCountyAdded) it.last().id else 0
-
-            ChipLoader.Builder()
-                .with(lifecycleScope)
-                .useInflater(layoutInflater)
-                .load(it)
-                .into(binding.countyChipGroup)
-                .preselect(if (newCountyAdded) newCountyId else args.countyId)
-                .doOnClick { v -> setCounty(v) }
-                .build()
-                .go()
-
-            if (newCountyAdded) {
-                addWineViewModel.setCountyId(newCountyId)
+    private fun observeUi() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    addWineViewModel.event.collect(::handleEvent)
+                }
+                launch {
+                    combine(
+                        addWineViewModel.counties,
+                        addWineViewModel.form
+                            .map { it.selectedCountyId }
+                            .distinctUntilChanged()
+                    ) { counties, selectedCountyId -> counties to selectedCountyId }
+                        .collect { (counties, selectedCountyId) ->
+                            renderCounties(counties, selectedCountyId)
+                        }
+                }
+                launch {
+                    addWineViewModel.namings.collect(::renderNamings)
+                }
+                launch {
+                    addWineViewModel.form
+                        .map { it.copy(selectedCountyId = null, imagePath = "") }
+                        .distinctUntilChanged()
+                        .collect(::renderForm)
+                }
+                launch {
+                    addWineViewModel.form
+                        .map { it.imagePath }
+                        .distinctUntilChanged()
+                        .collect(::loadImage)
+                }
             }
         }
     }
 
-    private fun initDropdown() {
-        val adapter = ArrayAdapter<String>(requireContext(), R.layout.item_naming)
+    private fun handleEvent(event: AddWineEvent) {
+        when (event) {
+            is AddWineEvent.WineSaved -> {
+                val result = Result(event.wine.id, event.wine.countyId)
+                putFragmentResult(ADD_WINE_RESULT_KEY, result)
+                navigateUp()
+            }
+        }
+    }
 
-        binding.naming.setAdapter(adapter)
+    private fun renderCounties(counties: List<County>, selectedCountyId: Long?) {
+        binding.buttonAddCountyIfEmpty.setVisible(counties.isEmpty())
 
-        addWineViewModel.namings.observe(viewLifecycleOwner) {
-            adapter.clear()
-            adapter.addAll(it)
+        ChipLoader.Builder()
+            .with(viewLifecycleOwner.lifecycleScope)
+            .useInflater(layoutInflater)
+            .load(counties)
+            .into(binding.countyChipGroup)
+            .preselect(selectedCountyId ?: -1L)
+            .doOnClick(::setCounty)
+            .build()
+            .go()
+    }
+
+    private fun renderNamings(namings: List<String>) {
+        namingAdapter.clear()
+        namingAdapter.addAll(namings)
+    }
+
+    private fun renderForm(form: AddWineForm) {
+        with(binding) {
+            if (naming.text?.toString() != form.naming) naming.setText(form.naming)
+            if (name.text?.toString() != form.name) name.setText(form.name)
+            if (cuvee.text?.toString() != form.cuvee) cuvee.setText(form.cuvee)
+            if (colorChipGroup.checkedChipId != form.color.chipId()) {
+                colorChipGroup.check(form.color.chipId())
+            }
+            if (organicWine.isChecked != form.isOrganic) organicWine.isChecked = form.isOrganic
         }
     }
 
@@ -161,18 +192,7 @@ class FragmentAddWine : Fragment(R.layout.fragment_add_wine) {
                 val valid = namingLayout.validate() and nameLayout.validate()
 
                 if (valid) {
-                    val name = name.text.toString().trim()
-                    val naming = naming.text.toString().trim()
-                    val cuvee = cuvee.text.toString().trim()
-                    val isOrganic = organicWine.isChecked.toInt()
-                    val color = colorChipGroup.checkedChipId
-                    val checkedCountyChipId = countyChipGroup.checkedChipId
-
-                    val county = countyChipGroup
-                        .findViewById<Chip>(checkedCountyChipId)
-                        ?.getTag(R.string.tag_chip_id) as County?
-
-                    addWineViewModel.saveWine(name, naming, cuvee, isOrganic, color, county)
+                    addWineViewModel.saveWine()
                 }
             }
         }
@@ -198,8 +218,21 @@ class FragmentAddWine : Fragment(R.layout.fragment_add_wine) {
         }
 
         binding.buttonRemoveWineImage.setOnClickListener {
-            toggleImageViews(false)
-            addWineViewModel.setImage("")
+            addWineViewModel.onImageChanged("")
+        }
+    }
+
+    private fun setFormListeners() {
+        binding.name.doAfterTextChanged { addWineViewModel.onNameChanged(it?.toString().orEmpty()) }
+        binding.naming.doAfterTextChanged { addWineViewModel.onNamingChanged(it?.toString().orEmpty()) }
+        binding.cuvee.doAfterTextChanged { addWineViewModel.onCuveeChanged(it?.toString().orEmpty()) }
+        binding.organicWine.setOnCheckedChangeListener { _, isChecked ->
+            addWineViewModel.onOrganicChanged(isChecked)
+        }
+        binding.colorChipGroup.setOnCheckedStateChangeListener { _, checkedIds ->
+            checkedIds.singleOrNull()?.let { checkedId ->
+                addWineViewModel.onColorSelected(checkedId.toWineColor())
+            }
         }
     }
 
@@ -208,27 +241,11 @@ class FragmentAddWine : Fragment(R.layout.fragment_add_wine) {
             title = R.string.add_county,
             hint = R.string.county
         ) {
-            addItemViewModel.insertCounty(it.trim())
+            addWineViewModel.createCounty(it)
         }
 
         SimpleInputDialog(requireContext(), layoutInflater, viewLifecycleOwner)
             .show(dialogResources)
-    }
-
-    private fun observe() {
-        addWineViewModel.updatedWine.observe(viewLifecycleOwner) {
-            with(binding) {
-                naming.setText(it.naming)
-                name.setText(it.name)
-                cuvee.setText(it.cuvee)
-                (colorChipGroup.getChildAt(it.color.ordinal) as Chip).isChecked = true
-                organicWine.isChecked = it.isOrganic.toBoolean()
-            }
-        }
-
-        addWineViewModel.image.observe(viewLifecycleOwner) {
-            loadImage(it)
-        }
     }
 
     private fun onImageSelected(imageUri: Uri?) {
@@ -239,12 +256,11 @@ class FragmentAddWine : Fragment(R.layout.fragment_add_wine) {
 
         (activity as ActivityMain).requestMediaPersistentPermission(imageUri)
 
-        addWineViewModel.setImage(imageUri.toString())
-        binding.wineMiniImage.setVisible(true)
+        addWineViewModel.onImageChanged(imageUri.toString())
     }
 
-    private fun loadImage(uri: String?) {
-        if (!uri.isNullOrEmpty()) {
+    private fun loadImage(uri: String) {
+        if (uri.isNotEmpty()) {
             Glide.with(requireContext())
                 .load(uri.toUri())
                 .centerCrop()
@@ -270,7 +286,21 @@ class FragmentAddWine : Fragment(R.layout.fragment_add_wine) {
 
     private fun setCounty(view: View) {
         val county = view.getTag(R.string.tag_chip_id) as County?
-        addWineViewModel.setCountyId(county?.id)
+        county?.let { addWineViewModel.onCountySelected(it.id) }
+    }
+
+    private fun Int.toWineColor() = when (this) {
+        R.id.colorRed -> WineColor.RED
+        R.id.colorWhite -> WineColor.WHITE
+        R.id.colorSweet -> WineColor.SWEET
+        else -> WineColor.ROSE
+    }
+
+    private fun WineColor.chipId() = when (this) {
+        WineColor.RED -> R.id.colorRed
+        WineColor.WHITE -> R.id.colorWhite
+        WineColor.SWEET -> R.id.colorSweet
+        WineColor.ROSE -> R.id.colorRose
     }
 
     override fun onDestroyView() {

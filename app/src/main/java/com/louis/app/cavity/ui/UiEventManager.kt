@@ -1,7 +1,7 @@
 package com.louis.app.cavity.ui
 
 import android.app.Application
-import com.louis.app.cavity.domain.error.SentryErrorReporter
+import com.louis.app.cavity.domain.error.ErrorReporterFactory
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 
@@ -16,7 +16,7 @@ object UiEventManager {
 
         if (!success) {
             app?.let {
-                SentryErrorReporter.getInstance(it).captureMessage(
+                ErrorReporterFactory.create(it).captureMessage(
                     "UiEventManager missed an event due to shared flow buffer overflow"
                 )
             }

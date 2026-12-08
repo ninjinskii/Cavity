@@ -1,4 +1,4 @@
-package com.louis.app.cavity.domain.worker
+package com.louis.app.cavity.worker
 
 import android.app.Application
 import android.content.Context
@@ -11,10 +11,12 @@ import com.louis.app.cavity.domain.repository.AccountRepository
 import com.louis.app.cavity.domain.repository.PrefsRepository
 import com.louis.app.cavity.domain.backup.AutoBackup
 import com.louis.app.cavity.domain.backup.BackupFinishedListener
+import com.louis.app.cavity.domain.error.ErrorReporterFactory
 import com.louis.app.cavity.domain.error.SentryErrorReporter
 import com.louis.app.cavity.domain.repository.HistoryRepository
 import com.louis.app.cavity.ui.notifications.NotificationBuilder
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 
 // This worker is designed to be used with a one shot work or a periodic work,
 // using progress as a return value when used periodically
@@ -26,7 +28,7 @@ class AutoUploadWorker(private val context: Context, params: WorkerParameters) :
     private val accountRepository = AccountRepository.getInstance(app)
     private val prefsRepository = PrefsRepository.getInstance(app)
     private val healthCheckOnly = inputData.getBoolean(WORK_DATA_HEALTHCHECK_ONLY, false)
-    private val errorReporter = SentryErrorReporter.getInstance(context)
+    private val errorReporter = ErrorReporterFactory.create(context)
 
     override suspend fun doWork(): Result {
         val listener = object : BackupFinishedListener<Data> {
@@ -50,7 +52,7 @@ class AutoUploadWorker(private val context: Context, params: WorkerParameters) :
             }
 
             override fun onUnauthorized(): Data {
-                prefsRepository.setApiToken("")
+                runBlocking { prefsRepository.setApiToken("") }
                 sendNotification(
                     R.string.auto_backup_failed_title,
                     R.string.auto_backup_unauthorized

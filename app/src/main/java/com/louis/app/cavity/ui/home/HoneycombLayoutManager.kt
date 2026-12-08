@@ -8,10 +8,10 @@ import androidx.core.view.marginBottom
 import androidx.core.view.marginLeft
 import androidx.core.view.marginRight
 import androidx.core.view.marginTop
-import androidx.recyclerview.widget.LinearSmoothScroller
 import androidx.recyclerview.widget.OrientationHelper.createHorizontalHelper
 import androidx.recyclerview.widget.OrientationHelper.createVerticalHelper
 import androidx.recyclerview.widget.RecyclerView
+import com.louis.app.cavity.ui.bottle.adapter.JumpSmoothScroller
 import com.louis.app.cavity.ui.home.HoneycombLayoutManager.Orientation.HORIZONTAL
 import com.louis.app.cavity.ui.home.HoneycombLayoutManager.Orientation.VERTICAL
 import kotlin.math.abs
@@ -35,6 +35,7 @@ class HoneycombLayoutManager(private val colCount: Int, private val orientation:
     companion object {
         // 3/4 is the pointy part ratio (compared to its bounds length) of the hexagon
         private const val OVERLAPPING_FACTOR = 0.25
+        private const val SMOOTH_SCROLL_JUMP_THRESHOLD = 10
     }
 
     enum class Orientation {
@@ -434,12 +435,32 @@ class HoneycombLayoutManager(private val colCount: Int, private val orientation:
 
     private fun getLastChild() = getChildAt(childCount - 1)
 
+    override fun scrollToPosition(position: Int) {
+        if (position !in 0 until itemCount) return
+
+        layoutState.anchorPosition = getFirstItemInRowPositionFromAnchorPosition(position)
+        layoutState.anchorOffset = 0
+        requestLayout()
+    }
+
     override fun smoothScrollToPosition(
         recyclerView: RecyclerView,
         state: RecyclerView.State,
         position: Int
     ) {
-        LinearSmoothScroller(recyclerView.context).run {
+        object : JumpSmoothScroller(recyclerView.context, SMOOTH_SCROLL_JUMP_THRESHOLD) {
+            override fun calculateDtToFit(
+                viewStart: Int,
+                viewEnd: Int,
+                boxStart: Int,
+                boxEnd: Int,
+                snapPreference: Int
+            ): Int {
+                val viewCenter = (viewStart + viewEnd) / 2
+                val boxCenter = (boxStart + boxEnd) / 2
+                return boxCenter - viewCenter
+            }
+        }.run {
             targetPosition = position
             startSmoothScroll(this)
         }
