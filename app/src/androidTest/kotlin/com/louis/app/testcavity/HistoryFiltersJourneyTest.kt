@@ -2,6 +2,7 @@ package com.louis.app.testcavity
 
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.action.ViewActions.click
+import androidx.test.espresso.action.ViewActions.swipeLeft
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.contrib.DrawerActions
 import androidx.test.espresso.contrib.NavigationViewActions
@@ -11,6 +12,7 @@ import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.filters.LargeTest
+import androidx.test.platform.app.InstrumentationRegistry
 import com.louis.app.cavity.R
 import com.louis.app.cavity.ui.ActivityMain
 import kotlinx.coroutines.runBlocking
@@ -31,27 +33,31 @@ class HistoryFiltersJourneyTest {
 
     @Test
     fun filterHistory_byReplenishmentConsumptionAndFavorite_restoresAllEntries() {
+        val purchaseLabel = InstrumentationRegistry.getInstrumentation().targetContext
+            .getString(R.string.buyed_at, HistoryStatsFixtureRule.PURCHASE_LOCATION)
+
         onView(withId(R.id.drawer)).perform(DrawerActions.open())
         onView(withId(R.id.navView)).perform(
             NavigationViewActions.navigateTo(R.id.history_dest)
         )
-        assertEntries(HistoryStatsFixtureRule.PURCHASE_COMMENT,
+        assertEntries(purchaseLabel,
             HistoryStatsFixtureRule.CONSUMPTION_COMMENT)
 
         onView(allOf(withId(R.id.chipReplenishments), isDisplayed())).perform(click())
-        assertEntries(HistoryStatsFixtureRule.PURCHASE_COMMENT,
+        assertEntries(purchaseLabel,
             absent = HistoryStatsFixtureRule.CONSUMPTION_COMMENT)
 
         onView(allOf(withId(R.id.chipComsumptions), isDisplayed())).perform(click())
         assertEntries(HistoryStatsFixtureRule.CONSUMPTION_COMMENT,
-            absent = HistoryStatsFixtureRule.PURCHASE_COMMENT)
+            absent = purchaseLabel)
 
+        onView(withId(R.id.filterScrollView)).perform(swipeLeft())
         onView(allOf(withId(R.id.chipFavorites), isDisplayed())).perform(click())
         assertEntries(HistoryStatsFixtureRule.CONSUMPTION_COMMENT,
-            absent = HistoryStatsFixtureRule.PURCHASE_COMMENT)
+            absent = purchaseLabel)
 
         onView(allOf(withId(R.id.chipFavorites), isDisplayed())).perform(click())
-        assertEntries(HistoryStatsFixtureRule.PURCHASE_COMMENT,
+        assertEntries(purchaseLabel,
             HistoryStatsFixtureRule.CONSUMPTION_COMMENT)
 
         runBlocking {

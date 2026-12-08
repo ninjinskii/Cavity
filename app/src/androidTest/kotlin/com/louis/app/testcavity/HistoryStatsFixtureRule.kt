@@ -32,7 +32,7 @@ class HistoryStatsFixtureRule : TestRule {
                 )
                 fun bottle(consumed: Int, vintage: Int) = Bottle(
                     wineId = wineId, vintage = vintage, apogee = null, isFavorite = 0,
-                    price = -1f, currency = "€", otherInfo = "", buyLocation = "",
+                    price = -1f, currency = "€", otherInfo = "", buyLocation = if (consumed == 0) PURCHASE_LOCATION else "",
                     buyDate = 0L, tastingTasteComment = "", bottleSize = BottleSize.NORMAL,
                     pdfPath = "", storageLocation = "", alcohol = null, consumed = consumed
                 )
@@ -40,7 +40,7 @@ class HistoryStatsFixtureRule : TestRule {
                 consumedBottleId = db.bottleDao().insertBottle(bottle(1, CONSUMED_VINTAGE))
                 val today = System.currentTimeMillis()
                 db.historyDao().insertEntry(HistoryEntry(date = today, bottleId = stockBottleId,
-                    comment = PURCHASE_COMMENT, type = HistoryEntryType.ADD, favorite = 0))
+                    comment = "", type = HistoryEntryType.ADD, favorite = 0))
                 db.historyDao().insertEntry(HistoryEntry(date = today - 86_400_000L,
                     bottleId = consumedBottleId, comment = CONSUMPTION_COMMENT,
                     type = HistoryEntryType.REMOVE, favorite = 1))
@@ -56,7 +56,7 @@ class HistoryStatsFixtureRule : TestRule {
         const val WINE_CUVEE = "Cuvée Statistiques"
         const val STOCK_VINTAGE = 2022
         const val CONSUMED_VINTAGE = 2020
-        const val PURCHASE_COMMENT = "Achat historique filtré UI"
+        const val PURCHASE_LOCATION = "Caviste du test"
         const val CONSUMPTION_COMMENT = "Consommation favorite filtrée UI"
     }
 }

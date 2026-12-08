@@ -6,12 +6,14 @@ import androidx.test.espresso.action.ViewActions.click
 import androidx.test.espresso.action.ViewActions.longClick
 import androidx.test.espresso.action.ViewActions.replaceText
 import androidx.test.espresso.action.ViewActions.scrollTo
+import androidx.test.espresso.assertion.ViewAssertions.doesNotExist
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.contrib.RecyclerViewActions
 import androidx.test.espresso.matcher.ViewMatchers.hasDescendant
 import androidx.test.espresso.matcher.ViewMatchers.isChecked
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.withId
+import androidx.test.espresso.matcher.ViewMatchers.withParent
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.filters.LargeTest
@@ -81,8 +83,11 @@ class WineOptionsJourneyTest {
         onView(allOf(withText(R.string.submit), isDisplayed())).perform(click())
 
         eventually("wine to disappear from home") {
-            onView(allOf(withId(R.id.emptyState), isDisplayed()))
-                .check(matches(isDisplayed()))
+            onView(allOf(
+                withId(R.id.emptyState),
+                withParent(withId(R.id.constraint)),
+                isDisplayed()
+            )).check(matches(isDisplayed()))
             assertEquals(1, runBlocking {
                 TestDatabase.instance.wineDao().getWineByIdNotLive(fixture.wineId).hidden
             })
@@ -100,14 +105,20 @@ class WineOptionsJourneyTest {
         onView(withId(R.id.naming)).perform(scrollTo(), replaceText(WineOptionsFixtureRule.WINE_NAMING))
         onView(withId(R.id.cuvee)).perform(scrollTo(), replaceText(WineOptionsFixtureRule.WINE_CUVEE))
         closeSoftKeyboard()
+        eventually("the deletion snackbar to clear") {
+            onView(allOf(withId(com.google.android.material.R.id.snackbar_text), isDisplayed()))
+                .check(doesNotExist())
+        }
         onView(withId(R.id.submitAddWine)).perform(scrollTo(), click())
 
-        eventually("reactivated wine to appear on home") {
-            onView(allOf(withId(R.id.wineList), isDisplayed())).check(
-                matches(hasDescendant(withText(WineOptionsFixtureRule.WINE_NAME))))
+        eventually("the wine to be reactivated in the database") {
             assertEquals(0, runBlocking {
                 TestDatabase.instance.wineDao().getWineByIdNotLive(fixture.wineId).hidden
             })
+        }
+        eventually("reactivated wine to appear on home") {
+            onView(allOf(withId(R.id.wineList), isDisplayed())).check(
+                matches(hasDescendant(withText(WineOptionsFixtureRule.WINE_NAME))))
         }
         runBlocking {
             assertEquals(1, TestDatabase.instance.wineDao().getAllWinesNotLive().size)
