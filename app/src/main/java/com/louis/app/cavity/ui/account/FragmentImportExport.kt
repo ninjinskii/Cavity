@@ -9,16 +9,19 @@ import androidx.core.view.updatePadding
 import androidx.core.widget.TextViewCompat
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
-import androidx.navigation.fragment.findNavController
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.fragment.navArgs
 import androidx.work.WorkInfo
-import com.google.android.material.transition.MaterialSharedAxis
+import kotlinx.coroutines.launch
 import com.louis.app.cavity.R
 import com.louis.app.cavity.databinding.FragmentImportExportBinding
 import com.louis.app.cavity.domain.Environment
-import com.louis.app.cavity.domain.worker.UploadWorker
+import com.louis.app.cavity.worker.UploadWorker
+import com.louis.app.cavity.ui.navigation.ImportExportRoute
+import com.louis.app.cavity.ui.navigation.navigate
 import com.louis.app.cavity.util.DateFormatter
-import com.louis.app.cavity.util.TransitionHelper
 import com.louis.app.cavity.util.prepareWindowInsets
 import com.louis.app.cavity.util.setVisible
 import com.louis.app.cavity.util.setupNavigation
@@ -28,17 +31,11 @@ import com.robinhood.ticker.TickerUtils
 class FragmentImportExport : Fragment(R.layout.fragment_import_export) {
     private var _binding: FragmentImportExportBinding? = null
     private val binding get() = _binding!!
-    private val loginViewModel: LoginViewModel by activityViewModels()
-    private val importExportViewModel: ImportExportViewModel by activityViewModels()
-    private val args: FragmentImportExportArgs by navArgs()
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        TransitionHelper(this).setSharedAxisTransition(
-            MaterialSharedAxis.Z,
-            navigatingForward = false
-        )
+    private val loginViewModel: LoginViewModel by activityViewModels { LoginViewModel.Factory }
+    private val importExportViewModel: ImportExportViewModel by activityViewModels {
+        ImportExportViewModel.Factory
     }
+    private val args: FragmentImportExportArgs by navArgs()
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
@@ -113,102 +110,104 @@ class FragmentImportExport : Fragment(R.layout.fragment_import_export) {
     }
 
     private fun observe() {
-        loginViewModel.account.observe(viewLifecycleOwner) {
-            val fallback = getString(R.string.unknown)
-            binding.backup.text = getString(R.string.backup_device_name, it?.lastUser ?: fallback)
-
-            val date = DateFormatter.formatDate(it?.lastUpdateTime, "dd MMMM yyyy, HH:mm")
-            binding.lastAction.text = getString(R.string.last_action, date)
-        }
-
-        importExportViewModel.health.observe(viewLifecycleOwner) { stringRes ->
-            changeWarningVisibilty(stringRes)
-        }
-
-        importExportViewModel.isLoading.observe(viewLifecycleOwner) {
-            binding.progressBar.setVisible(it, invisible = true)
-        }
-
-        importExportViewModel.navigateToLogin.observe(viewLifecycleOwner) {
-            it.getContentIfNotHandled()?.let {
-                val action = FragmentImportExportDirections.importExportToLogin()
-                findNavController().navigate(action)
-            }
-        }
-
-        importExportViewModel.distantBottleCount.observe(viewLifecycleOwner) {
-            val text = resources.getQuantityString(R.plurals.bottles, it, it)
-            binding.bottles.text = text
-        }
-
-        importExportViewModel.localBottleCount.observe(viewLifecycleOwner) {
-            val text = resources.getQuantityString(R.plurals.bottles, it, it)
-            binding.deviceBottles.text = text
-        }
-
-        importExportViewModel.userFeedback.observe(viewLifecycleOwner) {
-            it.getContentIfNotHandled()?.let { stringRes ->
-                binding.coordinator.showSnackbar(stringRes)
-            }
-        }
-
-        importExportViewModel.userFeedbackString.observe(viewLifecycleOwner) {
-            it.getContentIfNotHandled()?.let { string ->
-                binding.coordinator.showSnackbar(string)
-            }
-        }
-
-        importExportViewModel.workProgress.observe(viewLifecycleOwner) {
-            if (it != null) {
-                when (it.state) {
-                    WorkInfo.State.ENQUEUED, WorkInfo.State.RUNNING -> {
-                        binding.progressBar.setVisible(true)
-                    }
-
-                    WorkInfo.State.FAILED -> {
-                        binding.progressBar.setVisible(false)
-                        binding.coordinator.showSnackbar(R.string.base_error)
-                        importExportViewModel.pruneWorks()
-                    }
-
-                    WorkInfo.State.SUCCEEDED -> {
-                        val message: Int
-                        val isUpload = it.tags.contains(UploadWorker.WORK_TAG)
-
-                        importExportViewModel.preventHealthCheckSpam = false
-
-                        message = if (isUpload) {
-                            loginViewModel.updateAccountLastUpdateLocally()
-                            R.string.export_done
-                        } else {
-                            R.string.import_done
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    loginViewModel.uiState.collect { loginState ->
+                        val account = loginState.account
+                        if (account == null) {
+                            navigate(ImportExportRoute.Login)
+                            return@collect
                         }
 
-                        binding.progressBar.setVisible(false)
-                        binding.coordinator.showSnackbar(message)
+                        val fallback = getString(R.string.unknown)
+                        binding.backup.text = getString(R.string.backup_device_name, account.lastUser ?: fallback)
 
-                        with(importExportViewModel) {
-                            fetchLocalBottleCount()
-                            fetchDistantBottleCount()
-                            pruneWorks()
-                        }
+                        val date = DateFormatter.formatDate(account.lastUpdateTime, "dd MMMM yyyy, HH:mm")
+                        binding.lastAction.text = getString(R.string.last_action, date)
                     }
-
-                    WorkInfo.State.CANCELLED -> {
-                        importExportViewModel.pruneWorks()
-                    }
-
-                    else -> Unit
                 }
-            } else {
-                binding.progressBar.setVisible(false)
+                launch {
+                    importExportViewModel.uiState.collect { state ->
+                        changeWarningVisibility(state.health)
+                        binding.progressBar.setVisible(state.isLoading, invisible = true)
+                        state.distantBottleCount?.let {
+                            val text = resources.getQuantityString(R.plurals.bottles, it, it)
+                            binding.bottles.text = text
+                        }
+                        state.localBottleCount?.let {
+                            val text = resources.getQuantityString(R.plurals.bottles, it, it)
+                            binding.deviceBottles.text = text
+                        }
+                    }
+                }
+                launch {
+                    importExportViewModel.event.collect { event ->
+                        when (event) {
+                            is ImportExportEvent.UserFeedback ->
+                                binding.coordinator.showSnackbar(event.resId)
+                            is ImportExportEvent.UserFeedbackString ->
+                                binding.coordinator.showSnackbar(event.message)
+                            is ImportExportEvent.NavigateToLogin ->
+                                navigate(ImportExportRoute.Login)
+                        }
+                    }
+                }
+                launch {
+                    importExportViewModel.workProgress.collect {
+                        if (it != null) {
+                            when (it.state) {
+                                WorkInfo.State.ENQUEUED, WorkInfo.State.RUNNING -> {
+                                    binding.progressBar.setVisible(true)
+                                }
+
+                                WorkInfo.State.FAILED -> {
+                                    binding.progressBar.setVisible(false)
+                                    binding.coordinator.showSnackbar(R.string.base_error)
+                                    importExportViewModel.pruneWorks()
+                                }
+
+                                WorkInfo.State.SUCCEEDED -> {
+                                    val message: Int
+                                    val isUpload = it.tags.contains(UploadWorker.WORK_TAG)
+
+                                    importExportViewModel.preventHealthCheckSpam = false
+
+                                    message = if (isUpload) {
+                                        loginViewModel.updateAccountLastUpdateLocally()
+                                        R.string.export_done
+                                    } else {
+                                        R.string.import_done
+                                    }
+
+                                    binding.progressBar.setVisible(false)
+                                    binding.coordinator.showSnackbar(message)
+
+                                    with(importExportViewModel) {
+                                        fetchLocalBottleCount()
+                                        fetchDistantBottleCount()
+                                        pruneWorks()
+                                    }
+                                }
+
+                                WorkInfo.State.CANCELLED -> {
+                                    importExportViewModel.pruneWorks()
+                                }
+
+                                else -> Unit
+                            }
+                        } else {
+                            binding.progressBar.setVisible(false)
+                        }
+                    }
+                }
             }
         }
     }
 
     private fun setListeners() {
         binding.confirmDanger.setOnClickListener {
-            changeWarningVisibilty(null)
+            changeWarningVisibility(null)
         }
 
         binding.submit.setOnClickListener {
@@ -218,7 +217,7 @@ class FragmentImportExport : Fragment(R.layout.fragment_import_export) {
         }
     }
 
-    private fun changeWarningVisibilty(@StringRes text: Int?) {
+    private fun changeWarningVisibility(@StringRes text: Int?) {
         val isWarn = text !== null
 
         with(binding) {

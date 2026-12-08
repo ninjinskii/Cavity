@@ -13,10 +13,11 @@ import com.louis.app.cavity.databinding.ItemTastingBottleBinding
 import com.louis.app.cavity.model.TastingBottle
 import com.louis.app.cavity.util.setVisible
 import com.louis.app.cavity.util.toBoolean
-import com.louis.app.cavity.util.toInt
 import androidx.core.net.toUri
 
-class TastingBottleAdapter :
+class TastingBottleAdapter(
+    private val onPreparationChanged: (Long, BottlePreparation, Boolean) -> Unit
+) :
     ListAdapter<TastingBottle, TastingBottleAdapter.TastingBottleViewHolder>
         (TastingBottleItemDiffCallback()) {
 
@@ -81,15 +82,15 @@ class TastingBottleAdapter :
 
 
                 jug.setOnCheckedChangeListener { _, isChecked ->
-                    bottle.shouldJug = isChecked.toInt()
+                    onPreparationChanged(bottle.bottleId, BottlePreparation.JUG, isChecked)
                 }
 
                 fridge.setOnCheckedChangeListener { _, isChecked ->
-                    bottle.shouldFridge = isChecked.toInt()
+                    onPreparationChanged(bottle.bottleId, BottlePreparation.FRIDGE, isChecked)
                 }
 
                 uncork.setOnCheckedChangeListener { _, isChecked ->
-                    bottle.shouldUncork = isChecked.toInt()
+                    onPreparationChanged(bottle.bottleId, BottlePreparation.UNCORK, isChecked)
                 }
             }
         }

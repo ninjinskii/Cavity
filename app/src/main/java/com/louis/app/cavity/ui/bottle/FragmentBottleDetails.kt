@@ -2,7 +2,6 @@ package com.louis.app.cavity.ui.bottle
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.graphics.Color
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Bundle
@@ -21,7 +20,6 @@ import androidx.core.view.updatePadding
 import androidx.core.widget.NestedScrollView
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
-import androidx.navigation.fragment.findNavController
 import androidx.navigation.fragment.navArgs
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.bumptech.glide.Glide
@@ -32,7 +30,6 @@ import com.bumptech.glide.request.RequestListener
 import com.bumptech.glide.request.target.Target
 import com.google.android.material.shape.MaterialShapeDrawable
 import com.google.android.material.shape.ShapeAppearanceModel
-import com.google.android.material.transition.MaterialSharedAxis
 import com.louis.app.cavity.R
 import com.louis.app.cavity.databinding.FragmentBottleDetailsBinding
 import com.louis.app.cavity.domain.error.ErrorReporter
@@ -46,69 +43,47 @@ import com.louis.app.cavity.ui.tasting.SpaceItemDecoration
 import com.louis.app.cavity.util.*
 import androidx.core.net.toUri
 import androidx.fragment.app.activityViewModels
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
 import com.louis.app.cavity.db.dao.BottleWithHistoryEntries
+import com.louis.app.cavity.domain.error.ErrorReporterFactory
 import com.louis.app.cavity.model.Tag
 import com.louis.app.cavity.ui.ChipLoader
 import com.louis.app.cavity.ui.SimpleInputDialog
-import com.louis.app.cavity.ui.manager.AddItemViewModel
+import com.louis.app.cavity.ui.navigation.BottleDetailsRoute
+import com.louis.app.cavity.ui.navigation.navigate
+import com.louis.app.cavity.ui.navigation.navigateUp
+import com.louis.app.cavity.ui.navigation.popBackStack
 import com.louis.app.cavity.ui.settings.SettingsViewModel
 
 class FragmentBottleDetails : Fragment(R.layout.fragment_bottle_details) {
-    private lateinit var transitionHelper: TransitionHelper
     private lateinit var errorReporter: ErrorReporter
     private var _binding: FragmentBottleDetailsBinding? = null
     private val binding get() = _binding!!
-    private val settingsViewModel: SettingsViewModel by activityViewModels()
-    private val bottleDetailsViewModel: BottleDetailsViewModel by viewModels()
-    private val addItemViewModel: AddItemViewModel by activityViewModels()
-    private val consumeGiftBottleViewModel: ConsumeGiftBottleViewModel by viewModels()
+    private val settingsViewModel: SettingsViewModel by activityViewModels { SettingsViewModel.Factory }
+    private val bottleDetailsViewModel: BottleDetailsViewModel by viewModels {
+        BottleDetailsViewModel.Factory
+    }
+    private val consumeGiftBottleViewModel: ConsumeGiftBottleViewModel by viewModels {
+        ConsumeGiftBottleViewModel.Factory
+    }
     private val args: FragmentBottleDetailsArgs by navArgs()
 
     private var hasRevealGrapeBar = false
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-
-        transitionHelper = TransitionHelper(this).apply {
-            val previousDestination = findNavController().previousBackStackEntry?.destination?.id
-            val enterOptions =
-                if (previousDestination == R.id.search_dest) {
-                    // Background is not colorSurface in search_dest, causing weird animations
-                    TransitionHelper.ContainerTransformOptions(
-                        Color.TRANSPARENT,
-                        requireContext().themeColor(com.google.android.material.R.attr.colorSurface),
-                        startElevation = resources.getDimension(R.dimen.container_drop_elevation),
-                        endElevation = resources.getDimension(R.dimen.app_bar_elevation)
-                    ).also {
-                        val returnOptions = TransitionHelper.ContainerTransformOptions(
-                            Color.TRANSPARENT,
-                            requireContext().getColor(R.color.surface_elevation_4dp),
-                            startElevation = resources.getDimension(R.dimen.app_bar_elevation),
-                            endElevation = resources.getDimension(R.dimen.container_drop_elevation)
-                        )
-                        setContainerTransformTransition(returnOptions, enter = false)
-                    }
-                } else {
-                    null
-                }
-
-            setContainerTransformTransition(enterOptions, enter = true)
-            setFadeThrough(navigatingForward = false)
-        }
-
-        errorReporter = SentryErrorReporter.getInstance(requireContext())
-    }
-
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
-        val transition = getString(R.string.transition_bottle_details, args.wineId)
+        // If bottleId is set, we come from a bottle display list (not wine),
+        // so set transition name accordingly
+        val transitionNameId = if (args.bottleId > 0) args.bottleId else args.wineId
+        val transition = getString(R.string.transition_bottle_details, transitionNameId)
         ViewCompat.setTransitionName(view, transition)
-
-        transitionHelper.setFadeThroughOnEnterAndExit()
         postponeEnterTransition()
 
+        errorReporter = ErrorReporterFactory.create(requireContext())
         _binding = FragmentBottleDetailsBinding.bind(view)
 
         applyInsets()
@@ -259,18 +234,22 @@ class FragmentBottleDetails : Fragment(R.layout.fragment_bottle_details) {
 
         var firstTime = true
 
-        bottleDetailsViewModel.getBottlesForWine(args.wineId).observe(viewLifecycleOwner) {
-            val (bottles, showTasingLog) = it
-            val checkedBottleId = bottleDetailsViewModel.getBottleId()
-            val id = bottleAdapter.submitListWithPreselection(bottles, checkedBottleId ?: -1L)
-            bottleDetailsViewModel.setBottleId(id)
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                bottleDetailsViewModel.getBottlesForWine(args.wineId).collect {
+                    val (bottles, showTasingLog) = it
+                    val checkedBottleId = bottleDetailsViewModel.getBottleId()
+                    val id = bottleAdapter.submitListWithPreselection(bottles, checkedBottleId ?: -1L)
+                    bottleDetailsViewModel.setBottleId(id)
 
-            binding.buttonTastingLog.setVisible(showTasingLog)
+                    binding.buttonTastingLog.setVisible(showTasingLog)
 
-            // Avoid weird DiffUtil animations conflict
-            if (firstTime) {
-                smoothScrollToCheckedChip(id, bottles)
-                firstTime = false
+                    // Avoid weird DiffUtil animations conflict
+                    if (firstTime) {
+                        smoothScrollToCheckedChip(id, bottles)
+                        firstTime = false
+                    }
+                }
             }
         }
 
@@ -283,10 +262,14 @@ class FragmentBottleDetails : Fragment(R.layout.fragment_bottle_details) {
             adapter = reviewAdapter
         }
 
-        bottleDetailsViewModel.reviews.observe(viewLifecycleOwner) {
-            binding.divider3.setVisible(it.isNotEmpty())
-            binding.reviewList.setVisible(it.isNotEmpty())
-            reviewAdapter.submitList(it)
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                bottleDetailsViewModel.reviews.collect {
+                    binding.divider3.setVisible(it.isNotEmpty())
+                    binding.reviewList.setVisible(it.isNotEmpty())
+                    reviewAdapter.submitList(it)
+                }
+            }
         }
     }
 
@@ -294,169 +277,153 @@ class FragmentBottleDetails : Fragment(R.layout.fragment_bottle_details) {
         var firstRun = true
         var lastBottleId = -1L
 
-        bottleDetailsViewModel.bottle.observe(viewLifecycleOwner) {
-            if (it != null) {
-                updateUI(it, lastBottleId)
-                lastBottleId = it.id
-            }
-        }
-
-        bottleDetailsViewModel.grapes.observe(viewLifecycleOwner) {
-            binding.divider2.setVisible(it.isNotEmpty())
-            binding.grapeBar.apply {
-                setVisible(it.isNotEmpty())
-                setSlices(it, anim = false)
-
-                if (!firstRun) {
-                    triggerAnimation()
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    bottleDetailsViewModel.bottle.collect {
+                        if (it != null) {
+                            updateUI(it, lastBottleId)
+                            lastBottleId = it.id
+                        }
+                    }
                 }
+                launch {
+                    bottleDetailsViewModel.grapes.collect {
+                        binding.divider2.setVisible(it.isNotEmpty())
+                        binding.grapeBar.apply {
+                            setVisible(it.isNotEmpty())
+                            setSlices(it, anim = false)
 
-                firstRun = false
-            }
-        }
+                            if (!firstRun) {
+                                triggerAnimation()
+                            }
 
-        bottleDetailsViewModel.replenishmentEntry.observe(viewLifecycleOwner) {
-            val isAGift = it?.friends?.isNotEmpty() == true
+                            firstRun = false
+                        }
+                    }
+                }
+                launch {
+                    bottleDetailsViewModel.replenishmentEntry.collect {
+                        val isAGift = it?.friends?.isNotEmpty() == true
 
-            binding.givenBy.apply {
-                setVisible(isAGift)
-                val friend = it?.friends?.joinToString { friend -> friend.name } ?: return@apply
-                setData(friend)
+                        binding.givenBy.apply {
+                            setVisible(isAGift)
+                            val friend = it?.friends?.joinToString { friend -> friend.name } ?: return@apply
+                            setData(friend)
 
-                val firstPicture =
-                    it.friends.firstOrNull { f -> f.imgPath.isNotEmpty() } ?: return@apply
+                            val firstPicture =
+                                it.friends.firstOrNull { f -> f.imgPath.isNotEmpty() } ?: return@apply
 
-                val imgPath = firstPicture.imgPath
-                AvatarLoader.requestAvatar(requireContext(), imgPath) { avatarBitmap ->
-                    avatarBitmap?.let { drawable ->
-                        setIcon(drawable)
+                            val imgPath = firstPicture.imgPath
+                            AvatarLoader.requestAvatar(requireContext(), imgPath) { avatarBitmap ->
+                                avatarBitmap?.let { drawable ->
+                                    setIcon(drawable)
+                                }
+                            }
+                        }
+                    }
+                }
+                launch {
+                    bottleDetailsViewModel.getWineById(args.wineId).collect {
+                        it ?: return@collect
+                        with(binding) {
+                            bottleName.text = it.name
+                            cuvee.setVisible(it.cuvee.isNotBlank())
+                            cuvee.setData(it.cuvee)
+                        }
+
+                        showImage(it.imgPath.toUri())
+                    }
+                }
+                launch {
+                    bottleDetailsViewModel.tags.collect {
+                        if (it == null) {
+                            return@collect
+                        }
+
+                        binding.tagsScrollView.setVisible(!it.tags.isEmpty())
+
+                        ChipLoader.Builder()
+                            .with(lifecycleScope)
+                            .useInflater(layoutInflater)
+                            .toInflate(R.layout.chip_tag)
+                            .load(it.tags)
+                            .into(binding.tagsChipGroup)
+                            .doOnLongClick { view ->
+                                true.also { showUpdateTagDialog(view.getTag(R.string.tag_chip_id) as Tag) }
+                            }
+                            .closable { tag -> bottleDetailsViewModel.removeTag(tag as Tag) }
+                            .selectable(false)
+                            .build()
+                            .go()
+                    }
+                }
+                launch {
+                    bottleDetailsViewModel.event.collect { event ->
+                        when (event) {
+                            is BottleDetailsEvent.OpenPdf -> showPdf(event.uri)
+                            is BottleDetailsEvent.UserFeedback ->
+                                binding.coordinator.showSnackbar(event.resId)
+                            is BottleDetailsEvent.RevertConsumption -> {
+                                binding.coordinator.showSnackbar(R.string.back_in_stock, R.string.cancel) {
+                                    consumeGiftBottleViewModel.consumeBottle(event.boundedBottle)
+                                }
+                            }
+                            is BottleDetailsEvent.RemoveFromTasting -> {
+                                binding.coordinator.showSnackbar(
+                                    R.string.bottle_removed_from_tasting,
+                                    R.string.cancel
+                                ) {
+                                    bottleDetailsViewModel.cancelRemoveBottleFromTasting(
+                                        bottleId = event.bottleId,
+                                        tastingId = event.tastingId
+                                    )
+                                }
+                            }
+                            is BottleDetailsEvent.RemoveTag -> {
+                                binding.coordinator.showSnackbar(
+                                    R.string.tag_removed_from_bottle,
+                                    R.string.cancel
+                                ) {
+                                    bottleDetailsViewModel.cancelRemoveTag(
+                                        tagId = event.tagId,
+                                        bottleId = event.bottleId
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
-        }
-
-        bottleDetailsViewModel.getWineById(args.wineId).observe(viewLifecycleOwner) {
-            with(binding) {
-                bottleName.text = it.name
-                cuvee.setVisible(it.cuvee.isNotBlank())
-                cuvee.setData(it.cuvee)
-            }
-
-            showImage(it.imgPath.toUri())
-        }
-
-        bottleDetailsViewModel.pdfEvent.observe(viewLifecycleOwner) {
-            it.getContentIfNotHandled()?.let { uri ->
-                showPdf(uri)
-            }
-        }
-
-        bottleDetailsViewModel.userFeedback.observe(viewLifecycleOwner) {
-            it.getContentIfNotHandled()?.let { stringRes ->
-                binding.coordinator.showSnackbar(stringRes)
-            }
-        }
-
-        addItemViewModel.userFeedback.observe(viewLifecycleOwner) {
-            it.getContentIfNotHandled()?.let { stringRes ->
-                binding.coordinator.showSnackbar(stringRes)
-            }
-        }
-
-        bottleDetailsViewModel.revertConsumptionEvent.observe(viewLifecycleOwner) {
-            it?.getContentIfNotHandled()?.let { boundedBottle ->
-                binding.coordinator.showSnackbar(R.string.back_in_stock, R.string.cancel) {
-                    consumeGiftBottleViewModel.consumeBottle(boundedBottle)
-                }
-            }
-        }
-
-        bottleDetailsViewModel.removeFromTastingEvent.observe(viewLifecycleOwner) {
-            it?.getContentIfNotHandled()?.let { bottleToTasting ->
-                binding.coordinator.showSnackbar(
-                    R.string.bottle_removed_from_tasting,
-                    R.string.cancel
-                ) {
-                    bottleDetailsViewModel.cancelRemoveBottleFromTasting(
-                        bottleId = bottleToTasting.first,
-                        tastingId = bottleToTasting.second
-                    )
-                }
-            }
-        }
-
-        bottleDetailsViewModel.removeTagEvent.observe(viewLifecycleOwner) {
-            it?.getContentIfNotHandled()?.let { tagToBottle ->
-                binding.coordinator.showSnackbar(
-                    R.string.tag_removed_from_bottle,
-                    R.string.cancel
-                ) {
-                    bottleDetailsViewModel.cancelRemoveTag(
-                        tagId = tagToBottle.first,
-                        bottleId = tagToBottle.second
-                    )
-                }
-            }
-        }
-
-        bottleDetailsViewModel.tags.observe(viewLifecycleOwner) {
-            if (it == null) {
-                return@observe
-            }
-
-            binding.tagsScrollView.setVisible(!it.tags.isEmpty())
-
-            ChipLoader.Builder()
-                .with(lifecycleScope)
-                .useInflater(layoutInflater)
-                .toInflate(R.layout.chip_tag)
-                .load(it.tags)
-                .into(binding.tagsChipGroup)
-                .doOnLongClick { view ->
-                    true.also { showUpdateTagDialog(view.getTag(R.string.tag_chip_id) as Tag) }
-                }
-                .closable { tag -> bottleDetailsViewModel.removeTag(tag as Tag) }
-                .selectable(false)
-                .build()
-                .go()
         }
     }
 
     private fun setListeners() {
         binding.fab.setOnClickListener {
-            navigateToAddBottle(-1)
+            navigate(BottleDetailsRoute.AddBottle(args.wineId))
         }
 
         binding.buttonEdit.setOnClickListener {
-            val id = bottleDetailsViewModel.getBottleId()
-            id?.let { navigateToAddBottle(it) }
+            bottleDetailsViewModel.getBottleId()?.let { bottleId ->
+                navigate(BottleDetailsRoute.EditBottle(args.wineId, bottleId))
+            }
         }
 
         binding.backButton.setOnClickListener {
-            findNavController().navigateUp()
+            navigateUp()
         }
 
         binding.buttonConsume.setOnClickListener {
-            transitionHelper.setSharedAxisTransition(MaterialSharedAxis.Y, navigatingForward = true)
-
             (it as Checkable).isChecked = false
-            val id = bottleDetailsViewModel.getBottleId()
-
-            id?.let { bottleId ->
-                val action = FragmentBottleDetailsDirections.bottleDetailsToConsumeBottle(bottleId)
-                findNavController().navigate(action)
+            bottleDetailsViewModel.getBottleId()?.let { bottleId ->
+                navigate(BottleDetailsRoute.ConsumeBottle(bottleId))
             }
         }
 
         binding.buttonGiftTo.setOnClickListener {
-            transitionHelper.setSharedAxisTransition(MaterialSharedAxis.Y, navigatingForward = true)
-
             (it as Checkable).isChecked = false
-            val id = bottleDetailsViewModel.getBottleId()
-
-            id?.let { bottleId ->
-                val action = FragmentBottleDetailsDirections.bottleDetailsToGiftBottle(bottleId)
-                findNavController().navigate(action)
+            bottleDetailsViewModel.getBottleId()?.let { bottleId ->
+                navigate(BottleDetailsRoute.GiveBottle(bottleId))
             }
         }
 
@@ -465,22 +432,13 @@ class FragmentBottleDetails : Fragment(R.layout.fragment_bottle_details) {
         }
 
         binding.buttonHistory.setOnClickListener {
-            transitionHelper.setFadeThrough(navigatingForward = true)
-
-            val id = bottleDetailsViewModel.getBottleId()
-
-            id?.let { bottleId ->
-                val action = FragmentBottleDetailsDirections.bottleDetailsToHistory(bottleId)
-                findNavController().navigate(action)
+            bottleDetailsViewModel.getBottleId()?.let { bottleId ->
+                navigate(BottleDetailsRoute.BottleHistory(bottleId))
             }
         }
 
         binding.buttonTastingLog.setOnClickListener {
-            transitionHelper.setFadeThrough(navigatingForward = true)
-
-            val action =
-                FragmentBottleDetailsDirections.bottleDetailsToHistory(-1, args.wineId, true)
-            findNavController().navigate(action)
+            navigate(BottleDetailsRoute.TastingLog(args.wineId))
         }
 
         binding.favorite.setOnClickListener {
@@ -494,7 +452,7 @@ class FragmentBottleDetails : Fragment(R.layout.fragment_bottle_details) {
                 }
                 .setPositiveButton(resources.getString(R.string.submit)) { _, _ ->
                     bottleDetailsViewModel.deleteBottle()
-                    findNavController().popBackStack()
+                    popBackStack()
                 }
                 .show()
         }
@@ -554,7 +512,7 @@ class FragmentBottleDetails : Fragment(R.layout.fragment_bottle_details) {
                 .transition(DrawableTransitionOptions.withCrossFade())
                 .into(binding.bottlePicture)
         } catch (_: SecurityException) {
-            // Do nothing
+            startPostponedEnterTransition()
         }
     }
 
@@ -589,19 +547,11 @@ class FragmentBottleDetails : Fragment(R.layout.fragment_bottle_details) {
             hint = R.string.tag,
             icon = R.drawable.ic_tag
         ) {
-            addItemViewModel.updateTag(tag.copy(name = it))
+            bottleDetailsViewModel.updateTag(tag.copy(name = it))
         }
 
         SimpleInputDialog(requireContext(), layoutInflater, viewLifecycleOwner)
             .showForEdit(dialogResource, tag.name)
-    }
-
-    private fun navigateToAddBottle(bottleId: Long) {
-        transitionHelper.setSharedAxisTransition(MaterialSharedAxis.Z, navigatingForward = true)
-        val action =
-            FragmentBottleDetailsDirections.bottleDetailsToEditBottle(args.wineId, bottleId)
-
-        findNavController().navigate(action)
     }
 
     private fun updateUI(bottle: Bottle, lastBottleId: Long) {

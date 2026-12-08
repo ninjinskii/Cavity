@@ -2,17 +2,23 @@ package com.louis.app.cavity.ui.bottle
 
 import android.app.Application
 import android.net.Uri
-import androidx.lifecycle.*
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.louis.app.cavity.R
 import com.louis.app.cavity.domain.repository.WineRepository
+import com.louis.app.cavity.domain.item.ItemMutationResult
+import com.louis.app.cavity.domain.item.UpdateTagUseCase
 import com.louis.app.cavity.db.dao.BoundedBottle
 import com.louis.app.cavity.domain.repository.BottleRepository
 import com.louis.app.cavity.domain.repository.GrapeRepository
 import com.louis.app.cavity.domain.repository.HistoryRepository
 import com.louis.app.cavity.domain.repository.ReviewRepository
 import com.louis.app.cavity.model.Bottle
-import com.louis.app.cavity.util.Event
-import com.louis.app.cavity.util.postOnce
 import com.louis.app.cavity.util.toBoolean
 import com.louis.app.cavity.util.toInt
 import kotlinx.coroutines.Dispatchers.IO
@@ -21,49 +27,49 @@ import androidx.core.net.toUri
 import com.louis.app.cavity.domain.repository.TagRepository
 import com.louis.app.cavity.model.Tag
 import com.louis.app.cavity.model.TagXBottle
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
 
-class BottleDetailsViewModel(app: Application) : AndroidViewModel(app) {
-    private val wineRepository = WineRepository.getInstance(app)
-    private val bottleRepository = BottleRepository.getInstance(app)
-    private val grapeRepository = GrapeRepository.getInstance(app)
-    private val reviewRepository = ReviewRepository.getInstance(app)
-    private val historyRepository = HistoryRepository.getInstance(app)
-    private val tagRepository = TagRepository.getInstance(app)
+sealed interface BottleDetailsEvent {
+    data class OpenPdf(val uri: Uri) : BottleDetailsEvent
+    data class UserFeedback(val resId: Int) : BottleDetailsEvent
+    data class RevertConsumption(val boundedBottle: BoundedBottle) : BottleDetailsEvent
+    data class RemoveFromTasting(val bottleId: Long, val tastingId: Long?) : BottleDetailsEvent
+    data class RemoveTag(val tagId: Long, val bottleId: Long?) : BottleDetailsEvent
+}
 
-    private val bottleId = MutableLiveData<Long>()
+@OptIn(ExperimentalCoroutinesApi::class)
+class BottleDetailsViewModel(
+    app: Application,
+    private val wineRepository: WineRepository,
+    private val bottleRepository: BottleRepository,
+    private val grapeRepository: GrapeRepository,
+    private val reviewRepository: ReviewRepository,
+    private val historyRepository: HistoryRepository,
+    private val tagRepository: TagRepository,
+    private val updateTagUseCase: UpdateTagUseCase,
+    private val savedStateHandle: SavedStateHandle
+) : AndroidViewModel(app) {
 
-    private val _pdfEvent = MutableLiveData<Event<Uri>>()
-    val pdfEvent: LiveData<Event<Uri>>
-        get() = _pdfEvent
+    private val bottleId = savedStateHandle.getStateFlow(BOTTLE_ID_KEY, -1L)
+    private val _event = Channel<BottleDetailsEvent>(Channel.BUFFERED)
+    val event = _event.receiveAsFlow()
 
-    private val _userFeedback = MutableLiveData<Event<Int>>()
-    val userFeedback: LiveData<Event<Int>>
-        get() = _userFeedback
+    val bottle = bottleId.flatMapLatest { bottleRepository.getBottleById(it) }
 
-    private val _revertConsumptionEvent = MutableLiveData<Event<BoundedBottle>>()
-    val revertConsumptionEvent: LiveData<Event<BoundedBottle>>
-        get() = _revertConsumptionEvent
+    val grapes = bottleId.flatMapLatest { grapeRepository.getQGrapesAndGrapeForBottle(it) }
 
-    private val _removeFromTastingEvent = MutableLiveData<Event<Pair<Long, Long?>>>()
-    val removeFromTastingEvent: LiveData<Event<Pair<Long, Long?>>>
-        get() = _removeFromTastingEvent
+    val reviews = bottleId.flatMapLatest { reviewRepository.getFReviewAndReviewForBottle(it) }
 
-    private val _removeTagEvent = MutableLiveData<Event<Pair<Long, Long?>>>()
-    val removeTagEvent: LiveData<Event<Pair<Long, Long?>>>
-        get() = _removeTagEvent
+    val tags = bottleId.flatMapLatest { tagRepository.getTagsForBottle(it) }
 
-    val bottle = bottleId.switchMap { bottleRepository.getBottleById(it) }
-
-    val grapes = bottleId.switchMap { grapeRepository.getQGrapesAndGrapeForBottle(it) }
-
-    val reviews = bottleId.switchMap { reviewRepository.getFReviewAndReviewForBottle(it) }
-
-    val tags = bottleId.switchMap { tagRepository.getTagsForBottle(it) }
-
-    val replenishmentEntry =
-        bottleId.switchMap { historyRepository.getReplenishmentForBottleNotPaged(it) }
+    val replenishmentEntry = bottleId.flatMapLatest {
+        historyRepository.getReplenishmentForBottleNotPaged(it)
+    }
 
     fun getWineById(wineId: Long) = wineRepository.getWineById(wineId)
 
@@ -73,26 +79,24 @@ class BottleDetailsViewModel(app: Application) : AndroidViewModel(app) {
             bottles to showTastingLogIsRelevant
         }
             .flowOn(IO)
-            .asLiveData()
 
     fun setBottleId(bottleId: Long) {
-        this.bottleId.value = bottleId
+        savedStateHandle[BOTTLE_ID_KEY] = bottleId
     }
 
-    fun getBottleId() = this.bottleId.value
+    fun getBottleId() = bottleId.value.takeIf { it > 0L }
 
     fun deleteBottle() {
-        val bottleId = bottleId.value ?: return
-        val wineId = bottle.value?.wineId ?: return
-
+        val bottleId = getBottleId() ?: return
         viewModelScope.launch(IO) {
+            val wineId = bottleRepository.getBottleByIdNotLive(bottleId).wineId
             maybeDeleteWine(bottleId, wineId)
             bottleRepository.deleteBottleById(bottleId)
         }
     }
 
     fun toggleFavorite() {
-        val bottleId = bottleId.value ?: return
+        val bottleId = getBottleId() ?: return
 
         viewModelScope.launch(IO) {
             bottleRepository.run {
@@ -103,82 +107,76 @@ class BottleDetailsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun removeTag(tag: Tag) {
-        if (bottleId.value == null) {
-            _userFeedback.postOnce(R.string.base_error)
+        val bottleId = getBottleId() ?: run {
+            emitEvent(BottleDetailsEvent.UserFeedback(R.string.base_error))
             return
         }
 
         viewModelScope.launch(IO) {
-            tagRepository.deleteTagBottleXRef(TagXBottle(tag.id, bottleId.value ?: -1))
-            _removeTagEvent.postOnce(tag.id to (bottleId.value ?: -1))
+            tagRepository.deleteTagBottleXRef(TagXBottle(tag.id, bottleId))
+            emitEvent(BottleDetailsEvent.RemoveTag(tag.id, bottleId))
         }
     }
 
     fun preparePdf() {
-        val bottleId = bottleId.value ?: return
+        val bottleId = getBottleId() ?: return
 
         viewModelScope.launch(IO) {
             val bottle = bottleRepository.getBottleByIdNotLive(bottleId)
             val path = bottle.pdfPath
 
             if (path.isNotBlank()) {
-                _pdfEvent.postOnce(path.toUri())
+                emitEvent(BottleDetailsEvent.OpenPdf(path.toUri()))
             } else {
-                _userFeedback.postOnce(R.string.no_pdf)
+                emitEvent(BottleDetailsEvent.UserFeedback(R.string.no_pdf))
             }
         }
     }
 
     fun clearPdfPath() {
-        bottle.value?.let {
-            viewModelScope.launch(IO) {
-                bottleRepository.updateBottle(it.copy(pdfPath = ""))
-            }
+        val bottleId = getBottleId() ?: return
+        viewModelScope.launch(IO) {
+            val bottle = bottleRepository.getBottleByIdNotLive(bottleId)
+            bottleRepository.updateBottle(bottle.copy(pdfPath = ""))
         }
     }
 
     fun revertBottleConsumption() {
-        val bottle = bottle.value
-        if (bottle == null) {
-            _userFeedback.postOnce(R.string.base_error)
+        val bottleId = getBottleId() ?: run {
+            emitEvent(BottleDetailsEvent.UserFeedback(R.string.base_error))
             return
         }
 
-        if (bottle.consumed.toBoolean()) {
-            revertBottleConsumptionInternal()
-        } else {
-            removeBottleFromTasting()
-        }
-    }
-
-    private fun revertBottleConsumptionInternal() {
-        val bottleId = bottleId.value ?: return
-
-        viewModelScope.launch(IO) {
-            val boundedBottle = bottleRepository.getBoundedBottleByIdNotLive(bottleId)
-            val wine = boundedBottle.wine
-
-            wineRepository.transaction {
-                wineRepository.updateWine(wine.copy(hidden = false.toInt()))
-                bottleRepository.revertBottleConsumption(bottleId)
-            }
-
-            _revertConsumptionEvent.postOnce(boundedBottle)
-        }
-    }
-
-    private fun removeBottleFromTasting() {
-        val bottleId = bottleId.value ?: return
-
         viewModelScope.launch(IO) {
             val bottle = bottleRepository.getBottleByIdNotLive(bottleId)
-            val tastingId = bottle.tastingId
-
-            bottle.tastingId = null
-            bottleRepository.updateBottle(bottle)
-
-            _removeFromTastingEvent.postOnce(bottleId to tastingId)
+            if (bottle.consumed.toBoolean()) {
+                revertBottleConsumptionInternal(bottleId)
+            } else {
+                removeBottleFromTasting(bottleId)
+            }
         }
+    }
+
+    private suspend fun revertBottleConsumptionInternal(bottleId: Long) {
+        val boundedBottle = bottleRepository.getBoundedBottleByIdNotLive(bottleId)
+        val wine = boundedBottle.wine
+
+        wineRepository.transaction {
+            wineRepository.updateWine(wine.copy(hidden = false.toInt()))
+            bottleRepository.revertBottleConsumption(bottleId)
+        }
+
+        emitEvent(BottleDetailsEvent.RevertConsumption(boundedBottle))
+    }
+
+    private suspend fun removeBottleFromTasting(bottleId: Long) {
+        val bottle = bottleRepository.getBottleByIdNotLive(bottleId)
+        val tastingId = bottle.tastingId
+
+        bottle.tastingId = null
+        bottleRepository.updateBottle(bottle)
+
+        emitEvent(BottleDetailsEvent.RemoveFromTasting(bottleId, tastingId))
     }
 
     fun cancelRemoveBottleFromTasting(bottleId: Long, tastingId: Long?) {
@@ -194,6 +192,18 @@ class BottleDetailsViewModel(app: Application) : AndroidViewModel(app) {
             bottleId?.let {
                 tagRepository.insertTagBottleXRefs(listOf(TagXBottle(tagId, it)))
             }
+        }
+    }
+
+    fun updateTag(tag: Tag) {
+        viewModelScope.launch(IO) {
+            val message = when (updateTagUseCase(tag)) {
+                is ItemMutationResult.Success -> R.string.tag_updated
+                ItemMutationResult.AlreadyExists -> R.string.tag_already_exists
+                ItemMutationResult.InvalidInput -> R.string.empty_tag_name
+                ItemMutationResult.Failure -> R.string.base_error
+            }
+            emitEvent(BottleDetailsEvent.UserFeedback(message))
         }
     }
 
@@ -216,6 +226,31 @@ class BottleDetailsViewModel(app: Application) : AndroidViewModel(app) {
 
         if (wine.hidden.toBoolean() && !hasOtherConsumedBottle && !hasStock && isSameBottle) {
             wineRepository.deleteWineById(wineId)
+        }
+    }
+
+    private fun emitEvent(event: BottleDetailsEvent) {
+        _event.trySend(event)
+    }
+
+    companion object {
+        private const val BOTTLE_ID_KEY = "bottleId"
+
+        val Factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                BottleDetailsViewModel(
+                    app = app,
+                    wineRepository = WineRepository.getInstance(app),
+                    bottleRepository = BottleRepository.getInstance(app),
+                    grapeRepository = GrapeRepository.getInstance(app),
+                    reviewRepository = ReviewRepository.getInstance(app),
+                    historyRepository = HistoryRepository.getInstance(app),
+                    tagRepository = TagRepository.getInstance(app),
+                    updateTagUseCase = UpdateTagUseCase(TagRepository.getInstance(app)),
+                    savedStateHandle = createSavedStateHandle()
+                )
+            }
         }
     }
 }

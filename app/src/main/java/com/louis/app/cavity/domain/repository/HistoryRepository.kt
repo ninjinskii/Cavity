@@ -11,7 +11,6 @@ import androidx.room.withTransaction
 import com.louis.app.cavity.R
 import com.louis.app.cavity.db.dao.BoundedHistoryEntry
 import com.louis.app.cavity.domain.history.isConsumption
-import com.louis.app.cavity.domain.history.isReplenishment
 import com.louis.app.cavity.model.HistoryEntry
 import com.louis.app.cavity.model.HistoryXFriend
 import com.louis.app.cavity.ui.history.HistoryFilter
@@ -38,7 +37,7 @@ class HistoryRepository private constructor(app: Application) : Repository(app) 
 
     fun getPagedEntriesFilteredBy(filter: HistoryFilter): Flow<PagingData<HistoryUiModel>> {
         return Pager(
-            PagingConfig(pageSize = 50, prefetchDistance = 20, enablePlaceholders = true)
+            PagingConfig(pageSize = 50, prefetchDistance = 20, enablePlaceholders = true, jumpThreshold = 50)
         ) {
             getDataSource(filter)
         }.flow
@@ -54,6 +53,9 @@ class HistoryRepository private constructor(app: Application) : Repository(app) 
     }
 
     suspend fun getAllEntriesNotPagedNotLive() = historyDao.getAllEntriesNotPagedNotLive()
+
+    suspend fun getTastingLogEntriesNotPaged(wineId: Long) =
+        historyDao.getTastingLogEntriesNotPaged(wineId)
 
     fun getYears() = historyDao.getYears()
 
@@ -155,7 +157,7 @@ class HistoryRepository private constructor(app: Application) : Repository(app) 
 
     private suspend fun ensureEntryTypeUnicityForBottle(entry: HistoryEntry) {
         when {
-            entry.type.isReplenishment() ->
+            entry.type.isReplenishment ->
                 historyDao.clearReplenishmentsForBottle(entry.bottleId)
 
             entry.type.isConsumption() ->

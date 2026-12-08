@@ -8,7 +8,7 @@ import com.louis.app.cavity.model.County
 class WinesPagerAdapter(
     fragment: FragmentManager,
     lifecycle: Lifecycle,
-    private val counties: List<County>
+    val counties: List<County>
 ) :
     FragmentStateAdapter(fragment, lifecycle) {
 
@@ -19,5 +19,7 @@ class WinesPagerAdapter(
 
     override fun getItemId(position: Int) = counties[position].id
 
-    override fun containsItem(itemId: Long) = counties.map { it.id }.contains(itemId)
+    override fun containsItem(itemId: Long) = counties.any { it.id == itemId }
+
+    fun getPosition(itemId: Long) = counties.indexOfFirst { it.id == itemId }
 }

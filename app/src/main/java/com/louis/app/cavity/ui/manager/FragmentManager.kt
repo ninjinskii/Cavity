@@ -9,8 +9,10 @@ import androidx.core.view.doOnPreDraw
 import androidx.core.view.updateMargins
 import androidx.core.view.updatePadding
 import androidx.fragment.app.Fragment
-import androidx.fragment.app.activityViewModels
 import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.tabs.TabLayoutMediator
 import com.louis.app.cavity.R
 import com.louis.app.cavity.databinding.DialogAddReviewBinding
@@ -18,22 +20,13 @@ import com.louis.app.cavity.databinding.FragmentManagerBinding
 import com.louis.app.cavity.ui.LifecycleMaterialDialogBuilder
 import com.louis.app.cavity.ui.SimpleInputDialog
 import com.louis.app.cavity.util.*
+import kotlinx.coroutines.launch
 
 class FragmentManager : Fragment(R.layout.fragment_manager) {
     private lateinit var simpleInputDialog: SimpleInputDialog
     private var _binding: FragmentManagerBinding? = null
     private val binding get() = _binding!!
-    private val managerViewModel: ManagerViewModel by viewModels()
-    private val addItemViewModel: AddItemViewModel by activityViewModels()
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-
-        TransitionHelper(this).apply {
-            setFadeThrough(navigatingForward = false)
-            setFadeThrough(navigatingForward = true)
-        }
-    }
+    private val managerViewModel: ManagerViewModel by viewModels { ManagerViewModel.Factory }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
@@ -81,9 +74,13 @@ class FragmentManager : Fragment(R.layout.fragment_manager) {
     }
 
     private fun observe() {
-        managerViewModel.userFeedback.observe(viewLifecycleOwner) {
-            it.getContentIfNotHandled()?.let { stringRes ->
-                binding.coordinator.showSnackbar(stringRes)
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                managerViewModel.event.collect { event ->
+                    when (event) {
+                        is ManagerEvent.UserFeedback -> binding.coordinator.showSnackbar(event.resId)
+                    }
+                }
             }
         }
     }
@@ -111,7 +108,7 @@ class FragmentManager : Fragment(R.layout.fragment_manager) {
             title = R.string.add_county,
             hint = R.string.county
         ) {
-            addItemViewModel.insertCounty(it.trim())
+            managerViewModel.createCounty(it)
         }
 
         simpleInputDialog.show(dialogResources)
@@ -123,7 +120,7 @@ class FragmentManager : Fragment(R.layout.fragment_manager) {
             hint = R.string.grape_name,
             icon = R.drawable.ic_grape
         ) {
-            addItemViewModel.insertGrape(it)
+            managerViewModel.createGrape(it)
         }
 
         simpleInputDialog.show(dialogResources)
@@ -140,7 +137,7 @@ class FragmentManager : Fragment(R.layout.fragment_manager) {
                 val name = dialogBinding.contestName.text.toString().trim()
                 val type = getReviewType(dialogBinding.rbGroupType.checkedButtonId)
 
-                addItemViewModel.insertReview(name, type)
+                managerViewModel.createReview(name, type)
             }
             .setView(dialogBinding.root)
             .setOnDismissListener { dialogBinding.root.hideKeyboard() }
@@ -156,7 +153,7 @@ class FragmentManager : Fragment(R.layout.fragment_manager) {
             hint = R.string.add_friend_label,
             icon = R.drawable.ic_person,
         ) {
-            addItemViewModel.insertFriend(it)
+            managerViewModel.createFriend(it)
         }
 
         SimpleInputDialog(requireContext(), layoutInflater, viewLifecycleOwner)

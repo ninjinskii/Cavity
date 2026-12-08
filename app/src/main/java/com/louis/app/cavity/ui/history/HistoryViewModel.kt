@@ -3,45 +3,55 @@ package com.louis.app.cavity.ui.history
 import android.app.Application
 import androidx.annotation.IdRes
 import androidx.annotation.StringRes
-import androidx.lifecycle.*
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.paging.*
 import com.louis.app.cavity.R
 import com.louis.app.cavity.db.dao.BoundedHistoryEntry
 import com.louis.app.cavity.domain.history.HistoryEntryType
-import com.louis.app.cavity.domain.history.isConsumption
-import com.louis.app.cavity.domain.history.isReplenishment
 import com.louis.app.cavity.domain.repository.HistoryRepository
 import com.louis.app.cavity.model.HistoryEntry
 import com.louis.app.cavity.util.DateFormatter
-import com.louis.app.cavity.util.Event
-import com.louis.app.cavity.util.postOnce
 import com.louis.app.cavity.util.toBoolean
-import kotlinx.coroutines.Dispatchers.Default
 import kotlinx.coroutines.Dispatchers.IO
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
-class HistoryViewModel(app: Application) : AndroidViewModel(app) {
-    private val historyRepository = HistoryRepository.getInstance(app)
+sealed interface HistoryEvent {
+    data class ScrollTo(val entryIndex: Int, val filter: HistoryFilter) : HistoryEvent
+    data class ShowDatePicker(val oldestEntryDate: Long) : HistoryEvent
+}
 
-    private val _scrollTo = MutableLiveData<Event<Int>>()
-    val scrollTo: LiveData<Event<Int>>
-        get() = _scrollTo
+class HistoryViewModel(
+    app: Application,
+    private val historyRepository: HistoryRepository,
+    savedStateHandle: SavedStateHandle
+) : AndroidViewModel(app) {
+    private val _event = Channel<HistoryEvent>(Channel.BUFFERED)
+    val event = _event.receiveAsFlow()
 
-    private val _selectedEntry = MutableLiveData<BoundedHistoryEntry?>(null)
-    val selectedEntry: LiveData<BoundedHistoryEntry?>
-        get() = _selectedEntry
+    private val _filter = MutableStateFlow(
+        externalFilter(
+            wineId = savedStateHandle[WINE_ID_KEY] ?: -1L,
+            bottleId = savedStateHandle[BOTTLE_ID_KEY] ?: -1L,
+            tastingLog = savedStateHandle[TASTING_LOG_KEY] ?: false
+        )
+    )
+    val filterFlow: StateFlow<HistoryFilter> = _filter.asStateFlow()
 
-    private val _filter = MutableStateFlow<HistoryFilter>(HistoryFilter.NoFilter)
-    val filter: LiveData<HistoryFilter>
-        get() = _filter.asLiveData()
-
-    private val _showDatePicker = MutableLiveData<Event<Long>>(null)
-    val showDatePicker: LiveData<Event<Long>>
-        get() = _showDatePicker
+    private val _selectedEntry = MutableStateFlow<BoundedHistoryEntry?>(null)
+    val selectedEntry: StateFlow<BoundedHistoryEntry?> = _selectedEntry.asStateFlow()
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val entries = _filter.flatMapLatest {
@@ -49,77 +59,38 @@ class HistoryViewModel(app: Application) : AndroidViewModel(app) {
     }
         .cachedIn(viewModelScope)
 
-    fun applyExternalFilters(wineId: Long, bottleId: Long, tastingLog: Boolean) {
-        val filter = when {
-            tastingLog && wineId > 0 -> HistoryFilter.TastingLog(wineId)
-            wineId > 0 -> HistoryFilter.WineFilter(wineId)
-            bottleId > 0 -> HistoryFilter.BottleFilter(bottleId)
-            else -> HistoryFilter.NoFilter
-        }
-
-        setFilter(filter)
-    }
-
     fun requestScrollToDate(timestamp: Long) {
         viewModelScope.launch(IO) {
             val filter = _filter.value
-            val entries = historyRepository.getAllEntriesNotPagedNotLive()
-            val filtered = rawFilter(entries, filter)
-            val offset = 1
+            val entries = entriesForDateNavigation(filter)
+            if (entries.isEmpty() || filter != _filter.value) return@launch
 
-            withContext(Default) {
-                var headerCount = 0
-                var currentDay = -1L
-                var dateFounded = false
-
-                for ((position, entry) in filtered.withIndex()) {
-                    val day = DateFormatter.roundToDay(entry.date)
-
-                    if (day != currentDay) {
-                        currentDay = day
-                        headerCount++
-                    }
-
-                    if (day <= timestamp) {
-                        dateFounded = true
-                        _scrollTo.postOnce(position + headerCount - offset)
-                        break
-                    }
-
-                }
-
-                if (!dateFounded) {
-                    _scrollTo.postOnce(entries.size + headerCount)
-                }
-            }
+            val index = entries.indexOfFirst { DateFormatter.roundToDay(it.date) <= timestamp }
+            emitEvent(HistoryEvent.ScrollTo(if (index >= 0) index else entries.lastIndex, filter))
         }
     }
 
     fun requestDatePicker() {
         viewModelScope.launch(IO) {
             val filter = _filter.value
-            val entries = historyRepository.getAllEntriesNotPagedNotLive()
-            val filtered = rawFilter(entries, filter)
+            val filtered = entriesForDateNavigation(filter)
 
-            if (filtered.isEmpty() || filter is HistoryFilter.WineFilter) {
+            if (filtered.isEmpty() || filter is HistoryFilter.WineFilter || filter != _filter.value) {
                 return@launch
             }
 
             val oldestEntryDate = filtered.last().date
-            _showDatePicker.postOnce(oldestEntryDate)
+            emitEvent(HistoryEvent.ShowDatePicker(oldestEntryDate))
         }
     }
 
     fun setFilter(filter: HistoryFilter) {
-        if (_selectedEntry.value != null) {
-            _selectedEntry.postValue(null)
-        }
-
-        this._filter.value = filter
+        _selectedEntry.value = null
+        _filter.value = filter
     }
 
     fun setSelectedHistoryEntry(entry: BoundedHistoryEntry?) {
-        _selectedEntry.postValue(entry)
+        _selectedEntry.value = entry
     }
 
     fun updateHistoryEntry(entry: HistoryEntry) {
@@ -128,14 +99,23 @@ class HistoryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private suspend fun entriesForDateNavigation(filter: HistoryFilter): List<HistoryEntry> =
+        if (filter is HistoryFilter.TastingLog) {
+            historyRepository.getTastingLogEntriesNotPaged(filter.wineId)
+        } else {
+            rawFilter(historyRepository.getAllEntriesNotPagedNotLive(), filter)
+        }
+
     // Meant to be used when user wants to use date navigation with a filter on.
     // We have to get all history entries (not paged) & reapply filters ourselves without SQL query
     // to get correct position
     private fun rawFilter(source: List<HistoryEntry>, filter: HistoryFilter): List<HistoryEntry> {
         return when (filter) {
             is HistoryFilter.TypeFilter -> when (filter.chipId) {
-                R.id.chipReplenishments -> source.filter { it.type.isReplenishment() }
-                R.id.chipComsumptions -> source.filter { it.type.isConsumption() }
+                R.id.chipReplenishments -> source.filter { it.type.isReplenishment }
+                R.id.chipComsumptions -> source.filter {
+                    it.type == HistoryEntryType.REMOVE || it.type == HistoryEntryType.GIFTED_TO
+                }
                 R.id.chipTastings -> source.filter { it.type == HistoryEntryType.TASTING }
                 R.id.chipGiftedTo -> source.filter { it.type == HistoryEntryType.GIFTED_TO }
                 R.id.chipGiftedBy -> source.filter { it.type == HistoryEntryType.GIVEN_BY }
@@ -147,6 +127,38 @@ class HistoryViewModel(app: Application) : AndroidViewModel(app) {
             is HistoryFilter.WineFilter -> source // No support for wines
             is HistoryFilter.TastingLog -> source // No support for wines
             is HistoryFilter.NoFilter -> source
+        }
+    }
+
+    private fun emitEvent(event: HistoryEvent) {
+        _event.trySend(event)
+    }
+
+    companion object {
+        private const val WINE_ID_KEY = "wineId"
+        private const val BOTTLE_ID_KEY = "bottleId"
+        private const val TASTING_LOG_KEY = "tastingLog"
+
+        private fun externalFilter(
+            wineId: Long,
+            bottleId: Long,
+            tastingLog: Boolean
+        ): HistoryFilter = when {
+            tastingLog && wineId > 0 -> HistoryFilter.TastingLog(wineId)
+            wineId > 0 -> HistoryFilter.WineFilter(wineId)
+            bottleId > 0 -> HistoryFilter.BottleFilter(bottleId)
+            else -> HistoryFilter.NoFilter
+        }
+
+        val Factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                HistoryViewModel(
+                    app = app,
+                    historyRepository = HistoryRepository.getInstance(app),
+                    savedStateHandle = createSavedStateHandle()
+                )
+            }
         }
     }
 }

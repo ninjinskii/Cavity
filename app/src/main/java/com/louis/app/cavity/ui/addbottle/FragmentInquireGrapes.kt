@@ -5,6 +5,9 @@ import android.view.View
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.louis.app.cavity.R
 import com.louis.app.cavity.databinding.FragmentInquireGrapesBinding
@@ -16,13 +19,16 @@ import com.louis.app.cavity.ui.addbottle.viewmodel.GrapeManager
 import com.louis.app.cavity.ui.stepper.Step
 import com.louis.app.cavity.util.prepareWindowInsets
 import com.louis.app.cavity.util.setVisible
+import kotlinx.coroutines.launch
 
 class FragmentInquireGrapes : Step(R.layout.fragment_inquire_grapes) {
     private lateinit var grapeManager: GrapeManager
     private var _binding: FragmentInquireGrapesBinding? = null
     private val binding get() = _binding!!
     private val addBottleViewModel: AddBottleViewModel by viewModels(
-        ownerProducer = { requireParentFragment() }
+        ownerProducer = { requireParentFragment() },
+        extrasProducer = { requireParentFragment().defaultViewModelCreationExtras },
+        factoryProducer = { AddBottleViewModel.Factory }
     )
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -58,31 +64,37 @@ class FragmentInquireGrapes : Step(R.layout.fragment_inquire_grapes) {
             adapter = quantifiedGrapeAdapter
         }
 
-        grapeManager.qGrapes.observe(viewLifecycleOwner) {
-            binding.emptyState.setVisible(it.isEmpty())
-            quantifiedGrapeAdapter.submitList(it.toMutableList())
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                grapeManager.qGrapes.collect { grapes ->
+                    binding.emptyState.setVisible(grapes.isEmpty())
+                    quantifiedGrapeAdapter.submitList(grapes)
+                }
+            }
         }
     }
 
     private fun observe() {
-        grapeManager.grapeDialogEvent.observe(viewLifecycleOwner) { event ->
-            event.getContentIfNotHandled()?.let { checkableGrapes ->
-                val copy = checkableGrapes.map { it.copy() }.toMutableList()
-                val names = checkableGrapes.map { it.name }.toTypedArray()
-                val bool = checkableGrapes.map { it.isChecked }.toBooleanArray()
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                grapeManager.grapeDialogEvent.collect { checkableGrapes ->
+                    val copy = checkableGrapes.map { it.copy() }.toMutableList()
+                    val names = checkableGrapes.map { it.name }.toTypedArray()
+                    val bool = checkableGrapes.map { it.isChecked }.toBooleanArray()
 
-                LifecycleMaterialDialogBuilder(requireContext(), viewLifecycleOwner)
-                    .setTitle(R.string.select_grapes)
-                    .setMultiChoiceItems(names, bool) { _, pos, checked ->
-                        copy[pos].isChecked = checked
-                    }
-                    .setNegativeButton(R.string.cancel) { _, _ ->
-                    }
-                    .setPositiveButton(R.string.submit) { _, _ ->
-                        grapeManager.submitCheckedGrapes(copy)
-                    }
-                    .setCancelable(false)
-                    .show()
+                    LifecycleMaterialDialogBuilder(requireContext(), viewLifecycleOwner)
+                        .setTitle(R.string.select_grapes)
+                        .setMultiChoiceItems(names, bool) { _, pos, checked ->
+                            copy[pos].isChecked = checked
+                        }
+                        .setNegativeButton(R.string.cancel) { _, _ ->
+                        }
+                        .setPositiveButton(R.string.submit) { _, _ ->
+                            grapeManager.submitCheckedGrapes(copy)
+                        }
+                        .setCancelable(false)
+                        .show()
+                }
             }
         }
     }

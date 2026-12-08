@@ -1,8 +1,11 @@
 package com.louis.app.cavity.domain.repository
 
 import android.app.Application
+import android.util.Log
+import com.louis.app.cavity.BuildConfig
 import com.louis.app.cavity.R
 import com.louis.app.cavity.domain.error.ErrorReporter
+import com.louis.app.cavity.domain.error.ErrorReporterFactory
 import com.louis.app.cavity.domain.error.SentryErrorReporter
 import com.louis.app.cavity.model.*
 import com.louis.app.cavity.network.CavityApiClient
@@ -26,7 +29,7 @@ class AccountRepository private constructor(private val app: Application) {
             }
     }
 
-    private val errorReporter = SentryErrorReporter.getInstance(app)
+    private val errorReporter = ErrorReporterFactory.create(app)
 
     private val cavityApi by lazy {
         val locale = app.getString(R.string.locale)
@@ -136,6 +139,10 @@ class AccountRepository private constructor(private val app: Application) {
 
     suspend fun postBottleTagsXRefs(bottleTagXRefs: List<TagXBottle>): ApiResponse<Unit> {
         return doApiCall { cavityApi.postBottleTagsXRef(bottleTagXRefs) }
+    }
+
+    suspend fun putSync(payload: SyncAccountContent): ApiResponse<Unit> {
+        return doApiCall { cavityApi.putSync(payload) }
     }
 
     suspend fun getAccount(): ApiResponse<LoginResponse> {
@@ -277,6 +284,9 @@ class AccountRepository private constructor(private val app: Application) {
                 }
 
                 else -> ApiResponse.UnknownError.also {
+                    if (BuildConfig.DEBUG) {
+                        Log.e("CavityNetwork", "Response processing -> ${t.javaClass.simpleName}")
+                    }
                     errorReporter.captureException(t)
                 }
             }

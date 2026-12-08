@@ -10,32 +10,29 @@ import androidx.core.view.isVisible
 import androidx.core.view.updatePadding
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
-import androidx.navigation.fragment.findNavController
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
+import kotlinx.coroutines.launch
 import androidx.viewpager2.widget.ViewPager2
-import com.google.android.material.transition.MaterialSharedAxis
 import com.louis.app.cavity.R
 import com.louis.app.cavity.databinding.FragmentStatsBinding
-import com.louis.app.cavity.db.dao.Year
+import com.louis.app.cavity.domain.stats.StatsYearTimeSpan
 import com.louis.app.cavity.ui.home.widget.ScrollableTabAdapter
-import com.louis.app.cavity.util.TransitionHelper
+import com.louis.app.cavity.ui.navigation.StatRoute
+import com.louis.app.cavity.ui.navigation.navigate
 import com.louis.app.cavity.util.prepareWindowInsets
 import com.louis.app.cavity.util.setVisible
 import com.louis.app.cavity.util.setupNavigation
+import kotlinx.coroutines.flow.collectLatest
 
 class FragmentStats : Fragment(R.layout.fragment_stats) {
     private var _binding: FragmentStatsBinding? = null
     private val binding get() = _binding!!
-    private val statsViewModel: StatsViewModel by viewModels()
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-
-        TransitionHelper(this).apply {
-            setFadeThrough(navigatingForward = false)
-            setSharedAxisTransition(MaterialSharedAxis.X, navigatingForward = true)
-        }
-    }
+    private val statsViewModel: StatsViewModel by viewModels { StatsViewModel.Factory }
+    private lateinit var tabAdapter: ScrollableTabAdapter<StatsYearTimeSpan>
+    private lateinit var statsAdapter: StatsRecyclerAdapter
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
@@ -47,9 +44,24 @@ class FragmentStats : Fragment(R.layout.fragment_stats) {
         setupScrollableTab()
         setupViewPager()
         setupToolbar()
-        initRecyclerViews()
-        observe()
+        initRecyclerView()
         hintViewPagerSlide()
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    statsViewModel.screenState.collectLatest { state ->
+                        binding.update(state)
+                    }
+                }
+
+                launch {
+                    statsViewModel.pieResultsFlow.collectLatest {
+                        statsAdapter.submitList(it)
+                    }
+                }
+            }
+        }
     }
 
     private fun applyInsets() {
@@ -76,23 +88,28 @@ class FragmentStats : Fragment(R.layout.fragment_stats) {
     }
 
     private fun setupScrollableTab() {
-        val tabAdapter = ScrollableTabAdapter<Year>(
+        tabAdapter = ScrollableTabAdapter(
             onTabClick = { view, _ ->
                 binding.years.moveToView(view)
             },
             onLongTabClick = { year, _ ->
                 statsViewModel.setComparisonYear(year)
+            },
+            itemId = { timeSpan ->
+                timeSpan.year
+            },
+            displayText = { timeSpan ->
+                if (timeSpan.year != 0)
+                    timeSpan.year.toString()
+                else
+                    requireContext().getString(R.string.combined)
             }
         )
-
-        statsViewModel.years.observe(viewLifecycleOwner) {
-            tabAdapter.submitList(it)
-        }
 
         with(binding.years) {
             background = null // Remove background for elegant disappear animation
             adapter = tabAdapter
-            addOnTabChangeListener {
+            setOnTabChangeListener {
                 statsViewModel.setYear(tabAdapter.getItem(it))
             }
         }
@@ -105,7 +122,8 @@ class FragmentStats : Fragment(R.layout.fragment_stats) {
             adapter = statsPagerAdapter
             registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
                 override fun onPageSelected(position: Int) {
-                    statsViewModel.notifyPageChanged(position)
+                    val groupBy = statsPagerAdapter.getSlotAt(position)
+                    statsViewModel.setSelectedGroupBy(groupBy)
                 }
             })
         }
@@ -125,37 +143,18 @@ class FragmentStats : Fragment(R.layout.fragment_stats) {
         }
     }
 
-    private fun initRecyclerViews() {
-        val statsAdapter = StatsRecyclerAdapter(
+    private fun initRecyclerView() {
+        statsAdapter = StatsRecyclerAdapter(
             onItemClicked = { itemBottlesIds, label ->
-                val statType = getString(statsViewModel.getStatTypeLabel())
-                val action = FragmentStatsDirections.statsToStatsDetails(
-                    "$statType - $label",
-                    itemBottlesIds.toLongArray()
-                )
-
-                findNavController().navigate(action)
+                val statType = getString(statsViewModel.getCurrentStatTypeLabel())
+                val title = "$statType - $label"
+                navigate(StatRoute.StatDetails(title, itemBottlesIds))
             }
         )
 
         binding.statDetailsList.apply {
             adapter = statsAdapter
             layoutManager = LinearLayoutManager(context)
-        }
-
-        statsViewModel.details.observe(viewLifecycleOwner) {
-            statsAdapter.submitList(it)
-        }
-    }
-
-    private fun observe() {
-        statsViewModel.showYearSpanOptions.observe(viewLifecycleOwner) {
-            binding.years.apply {
-                setVisible(it, invisible = true)
-                post { binding.years.requestLayout() }
-            }
-
-            updateStatDetailsListInset()
         }
     }
 
@@ -172,8 +171,24 @@ class FragmentStats : Fragment(R.layout.fragment_stats) {
         binding.statDetailsList.requestApplyInsets()
     }
 
+    private fun FragmentStatsBinding.update(state: StatsScreenUiState) {
+        tabAdapter.submitList(state.years)
+        years.apply {
+            setVisible(state.showYearSpanOptions, invisible = true)
+            post { binding.years.requestLayout() }
+        }
+        updateStatDetailsListInset()
+    }
+
     override fun onDestroyView() {
         super.onDestroyView()
+
+        with(binding) {
+            viewPager.adapter = null
+            years.adapter = null
+            statDetailsList.adapter = null
+        }
+
         _binding = null
     }
 

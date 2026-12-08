@@ -11,38 +11,34 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
-import androidx.lifecycle.SavedStateHandle
-import androidx.navigation.fragment.findNavController
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
 import com.louis.app.cavity.R
 import com.louis.app.cavity.databinding.FragmentLoginBinding
 import com.louis.app.cavity.ui.SimpleInputDialog
+import com.louis.app.cavity.ui.navigation.LoginRoute
+import com.louis.app.cavity.ui.navigation.navigate
+import com.louis.app.cavity.ui.navigation.popBackStack
+import com.louis.app.cavity.ui.navigation.popUpTo
 import com.louis.app.cavity.ui.widget.Rule
-import com.louis.app.cavity.util.TransitionHelper
 import com.louis.app.cavity.util.prepareWindowInsets
 import com.louis.app.cavity.util.setVisible
 import com.louis.app.cavity.util.setupNavigation
+import kotlinx.coroutines.flow.collectLatest
 
 class FragmentLogin : Fragment(R.layout.fragment_login) {
-    companion object {
-        const val LOGIN_SUCCESSFUL: String = "com.louis.app.cavity.LOGIN_SUCCESSFUL"
-    }
-
     private var _binding: FragmentLoginBinding? = null
     private val binding get() = _binding!!
-    private val loginViewModel: LoginViewModel by activityViewModels()
-    private lateinit var savedStateHandle: SavedStateHandle
+    private val loginViewModel: LoginViewModel by activityViewModels { LoginViewModel.Factory }
     private lateinit var onBackPressedCallback: OnBackPressedCallback
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        TransitionHelper(this).setFadeThroughOnEnterAndExit()
-    }
 
     override fun onAttach(context: Context) {
         super.onAttach(context)
         onBackPressedCallback = requireActivity().onBackPressedDispatcher.addCallback {
             remove()
-            findNavController().navigateUp()
+            popUpTo(R.id.home_dest, inclusive = false)
         }
     }
 
@@ -50,9 +46,7 @@ class FragmentLogin : Fragment(R.layout.fragment_login) {
         super.onViewCreated(view, savedInstanceState)
 
         _binding = FragmentLoginBinding.bind(view)
-        savedStateHandle = findNavController().previousBackStackEntry!!.savedStateHandle
-        savedStateHandle[LOGIN_SUCCESSFUL] = false
-
+        loginViewModel.saveLoginResult(false)
         setupNavigation(binding.appBar.toolbar)
 
         (binding.icon.drawable as AnimatedVectorDrawable).start()
@@ -62,7 +56,8 @@ class FragmentLogin : Fragment(R.layout.fragment_login) {
         initFields()
         setListeners()
 
-        loginViewModel.tryConnectWithSavedToken()
+        loginViewModel.silentLogin()
+        loginViewModel.loadLastLogin()
     }
 
     private fun applyInsets() {
@@ -78,21 +73,26 @@ class FragmentLogin : Fragment(R.layout.fragment_login) {
     }
 
     private fun observe() {
-        loginViewModel.isLoading.observe(viewLifecycleOwner) {
-            binding.progressBar.setVisible(it, invisible = true)
-        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    loginViewModel.uiState.collect { state ->
+                        binding.update(state)
+                    }
+                }
 
-        loginViewModel.navigateToConfirm.observe(viewLifecycleOwner) {
-            it.getContentIfNotHandled()?.let {
-                val action = FragmentLoginDirections.loginToConfirm()
-                findNavController().navigate(action)
-            }
-        }
-
-        loginViewModel.account.observe(viewLifecycleOwner) {
-            if (it != null) {
-                savedStateHandle[LOGIN_SUCCESSFUL] = true
-                findNavController().popBackStack()
+                launch {
+                    loginViewModel.event.collect { event ->
+                        when (event) {
+                            is LoginEvent.NavigateToConfirm -> navigate(LoginRoute.ConfirmAccount)
+                            is LoginEvent.PrefillLastLogin -> {
+                                binding.login.setText(event.login)
+                                if (event.login.isNotBlank()) binding.login.requestFocus()
+                            }
+                            else -> Unit
+                        }
+                    }
+                }
             }
         }
     }
@@ -101,13 +101,6 @@ class FragmentLogin : Fragment(R.layout.fragment_login) {
         binding.loginLayout.addRules(Rule(R.string.invalid_email) {
             Patterns.EMAIL_ADDRESS.matcher(it).matches()
         })
-
-        val lastLogin = loginViewModel.getLastLogin()
-        binding.login.setText(lastLogin)
-
-        if (lastLogin.isNotBlank()) {
-            binding.login.requestFocus()
-        }
 
         binding.passwordLayout.addRules(Rule(R.string.weak_pwd) {
             val passwordMatcher = Regex("^(?=.*\\d)(?=.*[a-z])(?=.*[A-Z])(?=\\S+$).{6,}$")
@@ -149,6 +142,15 @@ class FragmentLogin : Fragment(R.layout.fragment_login) {
 
             SimpleInputDialog(requireContext(), layoutInflater, viewLifecycleOwner).show(resource)
         }
+    }
+
+    private fun FragmentLoginBinding.update(state: LoginUiState) {
+        binding.progressBar.setVisible(state.isLoading, invisible = true)
+        if (state.account != null) {
+            loginViewModel.saveLoginResult(loginSuccessful = true)
+            popBackStack()
+        }
+
     }
 
     override fun onDetach() {

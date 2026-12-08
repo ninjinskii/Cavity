@@ -9,34 +9,33 @@ import androidx.core.view.updateMargins
 import androidx.core.view.updatePadding
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
-import androidx.navigation.fragment.findNavController
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import com.google.android.material.transition.MaterialSharedAxis
+import kotlinx.coroutines.launch
 import com.louis.app.cavity.R
 import com.louis.app.cavity.databinding.FragmentTastingsBinding
+import com.louis.app.cavity.ui.navigation.TastingRoute
+import com.louis.app.cavity.ui.navigation.navigate
 import com.louis.app.cavity.ui.notifications.TastingAlarmScheduler
-import com.louis.app.cavity.util.TransitionHelper
 import com.louis.app.cavity.util.extractMargin
 import com.louis.app.cavity.util.prepareWindowInsets
 import com.louis.app.cavity.util.setVisible
 import com.louis.app.cavity.util.setupNavigation
 
 class FragmentTastings : Fragment(R.layout.fragment_tastings) {
-    private lateinit var transitionHelper: TransitionHelper
     private var _binding: FragmentTastingsBinding? = null
     private val binding get() = _binding!!
-    private val tastingViewModel: TastingViewModel by activityViewModels()
+    private val tastingViewModel: TastingViewModel by activityViewModels { TastingViewModel.Factory }
+    private lateinit var tastingAdapter: TastingRecyclerAdapter
     private val friendViewPool = RecyclerView.RecycledViewPool().apply {
         setMaxRecycledViews(R.layout.chip_friend, 8)
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-
-        transitionHelper = TransitionHelper(this).apply {
-            setFadeThroughOnEnterAndExit()
-        }
 
         postponeEnterTransition()
         view.doOnPreDraw { startPostponedEnterTransition() }
@@ -74,7 +73,11 @@ class FragmentTastings : Fragment(R.layout.fragment_tastings) {
     }
 
     private fun initRecyclerView() {
-        val tastingAdapter = TastingRecyclerAdapter(friendViewPool, transitionHelper)
+        tastingAdapter = TastingRecyclerAdapter(
+            friendViewPool,
+            onItemClickListener = { tasting, sharedView ->
+                navigate(TastingRoute.TastingDetails(tasting.id, tasting.opportunity), sharedView)
+            })
 
         binding.tastingList.apply {
             layoutManager = LinearLayoutManager(context)
@@ -82,35 +85,33 @@ class FragmentTastings : Fragment(R.layout.fragment_tastings) {
             setHasFixedSize(true)
         }
 
-        tastingViewModel.undoneTastings.observe(viewLifecycleOwner) {
-            binding.emptyState.setVisible(it.isEmpty())
-            tastingAdapter.submitList(it)
-            TastingAlarmScheduler.setIsBootCompletedReceiverEnabled(
-                requireContext(),
-                it.isNotEmpty()
-            )
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                tastingViewModel.uiState.collect { state ->
+                    binding.emptyState.setVisible(state.undoneTastings.isEmpty())
+                    tastingAdapter.submitList(state.undoneTastings)
+                    TastingAlarmScheduler.setIsBootCompletedReceiverEnabled(
+                        requireContext(),
+                        state.undoneTastings.isNotEmpty()
+                    )
+                }
+            }
         }
     }
 
     private fun setListener() {
         binding.buttonAddTasting.setOnClickListener {
-            navigateToAddTasting()
+            navigate(TastingRoute.AddTasting)
         }
 
         binding.emptyState.setOnActionClickListener {
-            navigateToAddTasting()
+            navigate(TastingRoute.AddTasting)
         }
-    }
-
-    private fun navigateToAddTasting() {
-        transitionHelper.setSharedAxisTransition(MaterialSharedAxis.Z, navigatingForward = true)
-
-        val action = FragmentTastingsDirections.tastingToAddTasting()
-        findNavController().navigate(action)
     }
 
     override fun onDestroyView() {
         super.onDestroyView()
+        binding.tastingList.adapter = null
         _binding = null
     }
 }

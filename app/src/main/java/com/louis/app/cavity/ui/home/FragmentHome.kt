@@ -8,13 +8,15 @@ import android.view.ViewGroup
 import androidx.activity.addCallback
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnLayout
-import androidx.core.view.doOnPreDraw
 import androidx.core.view.isVisible
 import androidx.core.view.marginRight
 import androidx.core.view.updateMargins
 import androidx.core.view.updatePadding
 import androidx.fragment.app.Fragment
-import androidx.fragment.app.activityViewModels
+import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.fragment.findNavController
 import androidx.recyclerview.widget.RecyclerView
 import androidx.transition.Slide
@@ -23,29 +25,31 @@ import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.navigationrail.NavigationRailView
 import com.google.android.material.transition.MaterialContainerTransform
-import com.google.android.material.transition.MaterialSharedAxis
 import com.louis.app.cavity.R
 import com.louis.app.cavity.databinding.FragmentHomeBinding
 import com.louis.app.cavity.model.County
+import com.louis.app.cavity.ui.addwine.FragmentAddWine
 import com.louis.app.cavity.ui.home.widget.ScrollableTabAdapter
+import com.louis.app.cavity.ui.navigation.HomeRoute
+import com.louis.app.cavity.ui.navigation.navigate
+import com.louis.app.cavity.ui.navigation.fragmentResultListener
 import com.louis.app.cavity.util.*
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 
-class FragmentHome : Fragment(R.layout.fragment_home) {
-
-    companion object {
-        const val VIEW_POOL_SIZE = 25
-    }
-
-    private lateinit var transitionHelper: TransitionHelper
+class FragmentHome : Fragment(R.layout.fragment_home), FragmentWinesParent {
     private var tabAdapter: ScrollableTabAdapter<County>? = null
     private var _binding: FragmentHomeBinding? = null
     private val binding get() = _binding!!
-    private val homeViewModel: HomeViewModel by activityViewModels()
+    private val homeViewModel: HomeViewModel by viewModels { HomeViewModel.Factory }
     private val recyclePool by lazy {
         RecyclerView.RecycledViewPool().apply {
             setMaxRecycledViews(R.layout.item_wine, VIEW_POOL_SIZE)
         }
     }
+
+    private var pendingSharedElement: View? = null
+        get() = field.also { pendingSharedElement = null }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -62,27 +66,79 @@ class FragmentHome : Fragment(R.layout.fragment_home) {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-
-        // We need to do this in onViewCreated to ensure the right transition is selected when returning to this fragment
-        transitionHelper = TransitionHelper(this).apply {
-            setFadeThroughOnEnterAndExit()
-        }
         postponeEnterTransition()
 
         _binding = FragmentHomeBinding.bind(view)
 
-        binding.appBar.toolbar.doOnLayout {
+        val toolbar = binding.appBar.toolbar
+        toolbar.doOnLayout {
             val hasNavigationRail =
                 activity?.findViewById<NavigationRailView>(R.id.navigationRail) != null
 
-            setupNavigation(binding.appBar.toolbar, hasNavigationRail)
+            setupNavigation(toolbar, hasNavigationRail)
         }
 
         applyInsets()
+        listenToAddWineResult()
         setupScrollableTab()
         setViewPagerOrientation()
-        observe()
         setListeners()
+        observeUi()
+    }
+
+    private fun observeUi() {
+        // A postponed enter transition can keep the view below STARTED. Observe its completion
+        // as soon as the view exists so the screen cannot remain stuck waiting for a lifecycle
+        // change (rotation or background/foreground cycle).
+        viewLifecycleOwner.lifecycleScope.launch {
+            homeViewModel.transitionReady.collect { ready ->
+                if (ready) {
+                    startPostponedEnterTransition()
+                    homeViewModel.acknowledgeTransition()
+                }
+            }
+        }
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    // Keep the pending change until its county exists in the pager.
+                    combine(
+                        homeViewModel.uiState,
+                        homeViewModel.pendingWineChange
+                    ) { state, wineChange -> state to wineChange }
+                        .collect { (state, wineChange) ->
+                            binding.update(state)
+
+                            state.countyToScroll?.let { countyId ->
+                                binding.viewPager.post {
+                                    if (setCurrentCounty(countyId)) {
+                                        homeViewModel.acknowledgeCountyScroll()
+                                    }
+                                }
+                            }
+
+                            wineChange
+                                ?.takeIf { change ->
+                                    state.nonEmptyCounties.any { it.id == change.countyId }
+                                }
+                                ?.let { change ->
+                                    binding.viewPager.post {
+                                        setCurrentCounty(change.countyId)
+                                    }
+                                }
+                        }
+                }
+
+                launch {
+                    homeViewModel.event.collect { event ->
+                        when (event) {
+                            is HomeEvent.Navigation -> navigate(event.appRoute, pendingSharedElement)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun applyInsets() {
@@ -132,6 +188,13 @@ class FragmentHome : Fragment(R.layout.fragment_home) {
         }
     }
 
+    private fun listenToAddWineResult() {
+        fragmentResultListener<FragmentAddWine.Result>(ADD_WINE_RESULT_KEY) {
+            val (wineId, countyId) = it ?: return@fragmentResultListener
+            homeViewModel.notifyWineChange(wineId, countyId)
+        }
+    }
+
     private fun setupScrollableTab() {
         tabAdapter = ScrollableTabAdapter(
             onTabClick = { _, position ->
@@ -139,30 +202,14 @@ class FragmentHome : Fragment(R.layout.fragment_home) {
             },
             onLongTabClick = { county, position ->
                 showCountyDetails(position, county)
+            },
+            itemId = { county ->
+                county.id
+            },
+            displayText = { county ->
+                county.name
             }
         )
-
-        homeViewModel.getNonEmptyCounties().observe(viewLifecycleOwner) {
-            binding.emptyState.setVisible(it.isEmpty())
-
-            with(binding) {
-                if (tabAdapter?.itemCount != it.size) {
-                    tab.adapter = tabAdapter
-                    viewPager.adapter =
-                        WinesPagerAdapter(childFragmentManager, viewLifecycleOwner.lifecycle, it)
-                }
-
-                tabAdapter?.submitList(it)
-                tab.setUpWithViewPager(viewPager)
-
-                (view?.parent as? ViewGroup)?.doOnPreDraw { _ ->
-                    homeViewModel.checkRememberedCountyBeforeStorageChange(it)
-                    startPostponedEnterTransition()
-                }
-
-//                viewPager.offscreenPageLimit = 1
-            }
-        }
     }
 
     private fun setViewPagerOrientation() {
@@ -173,74 +220,57 @@ class FragmentHome : Fragment(R.layout.fragment_home) {
         binding.viewPager.orientation = orientation
     }
 
-    private fun observe() {
-        homeViewModel.bottleCount.observe(viewLifecycleOwner) {
-            binding.countyDetails.bottles.text =
-                resources.getQuantityString(R.plurals.bottles, it, it)
-        }
-
-        homeViewModel.bottlePrice.observe(viewLifecycleOwner) {
-            binding.countyDetails.price.text = it.join()
-        }
-
-        homeViewModel.namingCount.observe(viewLifecycleOwner) {
-            binding.countyDetails.namings.setSlices(it, anim = true)
-        }
-
-        homeViewModel.vintagesCount.observe(viewLifecycleOwner) {
-            binding.countyDetails.vintages.setSlices(it, anim = true)
-        }
-
-        homeViewModel.storageLocation.observe(viewLifecycleOwner) { location ->
-            if (location == getString(R.string.all)) {
-                homeViewModel.setStorageLocation(null, null)
-                activity?.setTitle(R.string.app_name)
-            } else if (location != null) {
-                activity?.setTitle(location)
-                val toolbar = binding.appBar.toolbar
-                toolbar.post { toolbar.title = location }
-            }
-        }
-
-        val clearText = getString(R.string.all)
-        homeViewModel.getAllStorageLocations(clearText).observe(viewLifecycleOwner) {
-            if (it.isNotEmpty()) {
-                binding.appBar.toolbar.setOnTitleClickListener { _ ->
-                    showStorageLocationDialog(it)
-                }
-            }
-        }
-
-        homeViewModel.scrollToCountyEvent.observe(viewLifecycleOwner) {
-            it?.getContentIfNotHandled()?.let { index ->
-                binding.viewPager.currentItem = index
-            }
-        }
-
-        homeViewModel.lastAddedWine.observe(viewLifecycleOwner) {
-            it?.peekContent()?.let { (_, county) ->
-                binding.viewPager.currentItem = county.prefOrder
-            }
-        }
-    }
-
     private fun setListeners() {
         var currentCounty = 0L
 
-        binding.tab.addOnPageChangeListener {
-            currentCounty = tabAdapter?.getItem(it)?.getItemId() ?: 0
+        binding.tab.setOnPageChangeListener {
+            currentCounty = binding.viewPager.adapter?.getItemId(it) ?: 0
         }
 
         binding.emptyState.setOnActionClickListener {
-            navigateToAddWine(currentCounty)
+            navigate(HomeRoute.AddWine(currentCounty), binding.appBar.toolbarLayout)
         }
 
         binding.fab.setOnClickListener {
-            navigateToAddWine(currentCounty)
+            navigate(HomeRoute.AddWine(currentCounty), binding.appBar.toolbarLayout)
         }
 
         binding.countyDetailsScrim.setOnClickListener {
             hideCountyDetails()
+        }
+    }
+
+    private fun FragmentHomeBinding.update(state: HomeUiState) {
+        state.observedCounty?.let {
+            with(countyDetails) {
+                price.text = it.bottlePrices.join()
+                namings.setSlices(it.namings, anim = true)
+                vintages.setSlices(it.vintages, anim = true)
+                bottles.text =
+                    resources.getQuantityString(R.plurals.bottles, it.bottleCount, it.bottleCount)
+            }
+        }
+
+        val counties = state.nonEmptyCounties
+        emptyState.setVisible(counties.isEmpty())
+
+        // TODO: check si la condition est nécessaire. améliorer si possible
+        if (counties.isNotEmpty() && counties != (viewPager.adapter as? WinesPagerAdapter)?.counties) {
+            if (tab.adapter == null) {
+                tab.adapter = tabAdapter
+            }
+            viewPager.adapter =
+                WinesPagerAdapter(childFragmentManager, viewLifecycleOwner.lifecycle, counties)
+            tabAdapter?.submitList(counties)
+            tab.setupWithViewPager(viewPager)
+        }
+
+        updateToolbarTitle(state.storageLocation ?: getString(R.string.app_name))
+
+        val clearText = getString(R.string.all)
+        val locations = listOf(clearText) + state.storageLocations
+        if (state.storageLocations.isNotEmpty()) {
+            appBar.toolbar.setOnTitleClickListener { showStorageLocationDialog(locations) }
         }
     }
 
@@ -249,11 +279,8 @@ class FragmentHome : Fragment(R.layout.fragment_home) {
             .setTitle(R.string.storage_location)
             .setItems(items.toTypedArray()) { _, selectedPosition ->
                 val countyId = binding.viewPager.adapter?.getItemId(binding.viewPager.currentItem)
-                homeViewModel.setStorageLocation(items[selectedPosition], countyId)
-                findNavController().run {
-                    popBackStack()
-                    navigate(R.id.home_dest)
-                }
+                val selection = items[selectedPosition].takeUnless { selectedPosition == 0 }
+                homeViewModel.setStorageLocation(selection, countyId)
             }
             .show()
     }
@@ -261,7 +288,7 @@ class FragmentHome : Fragment(R.layout.fragment_home) {
     private fun showCountyDetails(itemPosition: Int, county: County) {
         with(binding) {
             viewPager.currentItem = itemPosition
-            countyDetails.county.text = county.name
+            countyDetails.tabAdapterItemName.text = county.name
             countyDetails.namings.triggerAnimation()
             countyDetails.vintages.triggerAnimation()
         }
@@ -320,20 +347,43 @@ class FragmentHome : Fragment(R.layout.fragment_home) {
             countyDetails.root.setVisible(false, invisible = true)
             countyDetailsScrim.setVisible(false)
         }
+
+        homeViewModel.clearObservedCounty()
     }
 
-    fun navigateToAddWine(countyId: Long) {
-        transitionHelper.setSharedAxisTransition(MaterialSharedAxis.Z, navigatingForward = true)
+    private fun setCurrentCounty(countyId: Long): Boolean {
+        val position = (_binding?.viewPager?.adapter as? WinesPagerAdapter)
+            ?.getPosition(countyId)
+            ?: return false
 
-        val action = FragmentHomeDirections.homeToAddWine(countyId = countyId)
-        findNavController().navigate(action)
+        if (position < 0) return false
+
+        _binding?.viewPager?.currentItem = position
+        return true
     }
 
-    fun getRecycledViewPool() = recyclePool
+    private fun updateToolbarTitle(title: String) {
+        findNavController().currentDestination?.label = title
+        activity?.setTitle(title)
+        val toolbar = binding.appBar.toolbar
+        toolbar.post { toolbar.title = title }
+    }
+
+    override fun getRecycledViewPool() = recyclePool
+
+    override fun setPendingSharedElement(sharedElement: View) {
+        this.pendingSharedElement = sharedElement
+    }
 
     override fun onDestroyView() {
         super.onDestroyView()
         tabAdapter = null
         _binding = null
+    }
+
+    companion object {
+        const val VIEW_POOL_SIZE = 25
+        const val ADD_WINE_RESULT_KEY =
+            "com.louis.app.cavity.ui.home.FragmentHome.ADD_WINE_RESULT_KEY"
     }
 }

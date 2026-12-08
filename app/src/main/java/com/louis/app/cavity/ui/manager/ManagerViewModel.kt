@@ -2,11 +2,20 @@ package com.louis.app.cavity.ui.manager
 
 import android.app.Application
 import android.database.sqlite.SQLiteConstraintException
+import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.LiveData
-import androidx.lifecycle.MutableLiveData
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.louis.app.cavity.R
+import com.louis.app.cavity.domain.item.CreateCountyUseCase
+import com.louis.app.cavity.domain.item.CreateFriendUseCase
+import com.louis.app.cavity.domain.item.CreateGrapeUseCase
+import com.louis.app.cavity.domain.item.CreateReviewUseCase
+import com.louis.app.cavity.domain.item.ItemMutationResult
 import com.louis.app.cavity.domain.repository.CountyRepository
 import com.louis.app.cavity.domain.repository.FriendRepository
 import com.louis.app.cavity.domain.repository.GrapeRepository
@@ -16,22 +25,31 @@ import com.louis.app.cavity.model.County
 import com.louis.app.cavity.model.Friend
 import com.louis.app.cavity.model.Grape
 import com.louis.app.cavity.model.Review
-import com.louis.app.cavity.util.Event
-import com.louis.app.cavity.util.postOnce
+import com.louis.app.cavity.util.save
 import kotlinx.coroutines.Dispatchers.IO
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
-class ManagerViewModel(app: Application) : AndroidViewModel(app) {
-    private val countyRepository = CountyRepository.getInstance(app)
-    private val grapeRepository = GrapeRepository.getInstance(app)
-    private val reviewRepository = ReviewRepository.getInstance(app)
-    private val friendRepository = FriendRepository.getInstance(app)
+sealed interface ManagerEvent {
+    data class UserFeedback(@param:StringRes val resId: Int) : ManagerEvent
+}
 
-    private val _userFeedback = MutableLiveData<Event<Int>>()
-    val userFeedback: LiveData<Event<Int>>
-        get() = _userFeedback
-
-    var friendPickingImage: Friend? = null
+class ManagerViewModel(
+    app: Application,
+    private val countyRepository: CountyRepository,
+    private val grapeRepository: GrapeRepository,
+    private val reviewRepository: ReviewRepository,
+    private val friendRepository: FriendRepository,
+    private val createCountyUseCase: CreateCountyUseCase,
+    private val createGrapeUseCase: CreateGrapeUseCase,
+    private val createReviewUseCase: CreateReviewUseCase,
+    private val createFriendUseCase: CreateFriendUseCase,
+    savedStateHandle: SavedStateHandle
+) : AndroidViewModel(app) {
+    private var friendPickingImageId: Long? by savedStateHandle save FRIEND_PICKING_IMAGE_ID_KEY
+    private val _event = Channel<ManagerEvent>(Channel.BUFFERED)
+    val event = _event.receiveAsFlow()
 
     fun getCountiesWithWines() = countyRepository.getCountiesWithWines()
 
@@ -40,6 +58,54 @@ class ManagerViewModel(app: Application) : AndroidViewModel(app) {
     fun getReviewWithFilledReviews() = reviewRepository.getReviewWithFilledReviews()
 
     fun getAllFriends() = friendRepository.getAllFriends()
+
+    fun createCounty(name: String) = createItem(
+        create = { createCountyUseCase(name) },
+        message = { result ->
+            when (result) {
+                is ItemMutationResult.Success -> R.string.county_added
+                ItemMutationResult.AlreadyExists -> R.string.county_already_exists
+                ItemMutationResult.InvalidInput -> R.string.empty_county_name
+                ItemMutationResult.Failure -> R.string.base_error
+            }
+        }
+    )
+
+    fun createGrape(name: String) = createItem(
+        create = { createGrapeUseCase(name) },
+        message = { result ->
+            when (result) {
+                is ItemMutationResult.Success -> R.string.grape_added
+                ItemMutationResult.AlreadyExists -> R.string.grape_already_exists
+                ItemMutationResult.InvalidInput -> R.string.empty_grape_name
+                ItemMutationResult.Failure -> R.string.base_error
+            }
+        }
+    )
+
+    fun createReview(name: String, type: Int) = createItem(
+        create = { createReviewUseCase(name, type) },
+        message = { result ->
+            when (result) {
+                is ItemMutationResult.Success -> R.string.review_added
+                ItemMutationResult.AlreadyExists -> R.string.contest_name_already_exists
+                ItemMutationResult.InvalidInput -> R.string.empty_contest_name
+                ItemMutationResult.Failure -> R.string.base_error
+            }
+        }
+    )
+
+    fun createFriend(name: String) = createItem(
+        create = { createFriendUseCase(name) },
+        message = { result ->
+            when (result) {
+                is ItemMutationResult.Success -> R.string.friend_added
+                ItemMutationResult.AlreadyExists -> R.string.friend_already_exists
+                ItemMutationResult.InvalidInput -> R.string.input_error
+                ItemMutationResult.Failure -> R.string.base_error
+            }
+        }
+    )
 
     fun updateCounty(county: County) {
         viewModelScope.launch(IO) {
@@ -51,7 +117,7 @@ class ManagerViewModel(app: Application) : AndroidViewModel(app) {
                 else -> R.string.base_error
             }
 
-            _userFeedback.postOnce(message)
+            emitEvent(ManagerEvent.UserFeedback(message))
         }
     }
 
@@ -69,7 +135,7 @@ class ManagerViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteCounty(countyId: Long) {
         viewModelScope.launch(IO) {
             countyRepository.deleteCounty(countyId)
-            _userFeedback.postOnce(R.string.county_deleted)
+            emitEvent(ManagerEvent.UserFeedback(R.string.county_deleted))
         }
     }
 
@@ -83,14 +149,14 @@ class ManagerViewModel(app: Application) : AndroidViewModel(app) {
                 else -> R.string.base_error
             }
 
-            _userFeedback.postOnce(message)
+            emitEvent(ManagerEvent.UserFeedback(message))
         }
     }
 
     fun deleteGrape(grape: Grape) {
         viewModelScope.launch(IO) {
             grapeRepository.deleteGrape(grape)
-            _userFeedback.postOnce(R.string.grape_deleted)
+            emitEvent(ManagerEvent.UserFeedback(R.string.grape_deleted))
         }
     }
 
@@ -98,11 +164,11 @@ class ManagerViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(IO) {
             try {
                 reviewRepository.updateReview(review)
-                _userFeedback.postOnce(R.string.review_renamed)
+                emitEvent(ManagerEvent.UserFeedback(R.string.review_renamed))
             } catch (e: IllegalArgumentException) {
-                _userFeedback.postOnce(R.string.empty_contest_name)
+                emitEvent(ManagerEvent.UserFeedback(R.string.empty_contest_name))
             } catch (e: SQLiteConstraintException) {
-                _userFeedback.postOnce(R.string.contest_name_already_exists)
+                emitEvent(ManagerEvent.UserFeedback(R.string.contest_name_already_exists))
             }
         }
     }
@@ -110,7 +176,7 @@ class ManagerViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteReview(review: Review) {
         viewModelScope.launch(IO) {
             reviewRepository.deleteReview(review)
-            _userFeedback.postOnce(R.string.review_deleted)
+            emitEvent(ManagerEvent.UserFeedback(R.string.review_deleted))
         }
     }
 
@@ -119,11 +185,11 @@ class ManagerViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val newFriend = friend.copy(name = newName)
                 friendRepository.updateFriend(newFriend)
-                _userFeedback.postOnce(R.string.friend_renamed)
+                emitEvent(ManagerEvent.UserFeedback(R.string.friend_renamed))
             } catch (e: IllegalArgumentException) {
-                _userFeedback.postOnce(R.string.input_error)
+                emitEvent(ManagerEvent.UserFeedback(R.string.input_error))
             } catch (e: SQLiteConstraintException) {
-                _userFeedback.postOnce(R.string.friend_already_exists)
+                emitEvent(ManagerEvent.UserFeedback(R.string.friend_already_exists))
             }
         }
     }
@@ -131,17 +197,55 @@ class ManagerViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteFriend(friend: Friend) {
         viewModelScope.launch(IO) {
             friendRepository.deleteFriend(friend)
-            _userFeedback.postOnce(R.string.friend_deleted)
+            emitEvent(ManagerEvent.UserFeedback(R.string.friend_deleted))
         }
+    }
+
+    fun selectFriendImage(friend: Friend) {
+        friendPickingImageId = friend.id
     }
 
     fun setImageForCurrentFriend(imagePath: String) {
         viewModelScope.launch(IO) {
-            friendPickingImage?.copy(imgPath = imagePath)?.let {
-                friendRepository.updateFriend(it)
-            }
+            val friendId = friendPickingImageId ?: return@launch
+            val friend = friendRepository.getFriendByIdNotLive(friendId)
+            friendRepository.updateFriend(friend.copy(imgPath = imagePath))
+            friendPickingImageId = null
+        }
+    }
 
-            friendPickingImage = null
+    private fun <T> createItem(
+        create: suspend () -> ItemMutationResult<T>,
+        message: (ItemMutationResult<T>) -> Int
+    ) {
+        viewModelScope.launch(IO) {
+            emitEvent(ManagerEvent.UserFeedback(message(create())))
+        }
+    }
+
+    private fun emitEvent(event: ManagerEvent) {
+        _event.trySend(event)
+    }
+
+    companion object {
+        private const val FRIEND_PICKING_IMAGE_ID_KEY = "friendPickingImageId"
+
+        val Factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                ManagerViewModel(
+                    app = app,
+                    countyRepository = CountyRepository.getInstance(app),
+                    grapeRepository = GrapeRepository.getInstance(app),
+                    reviewRepository = ReviewRepository.getInstance(app),
+                    friendRepository = FriendRepository.getInstance(app),
+                    createCountyUseCase = CreateCountyUseCase(CountyRepository.getInstance(app)),
+                    createGrapeUseCase = CreateGrapeUseCase(GrapeRepository.getInstance(app)),
+                    createReviewUseCase = CreateReviewUseCase(ReviewRepository.getInstance(app)),
+                    createFriendUseCase = CreateFriendUseCase(FriendRepository.getInstance(app)),
+                    savedStateHandle = createSavedStateHandle()
+                )
+            }
         }
     }
 }

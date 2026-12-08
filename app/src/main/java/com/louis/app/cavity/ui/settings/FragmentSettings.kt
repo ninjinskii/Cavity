@@ -17,7 +17,6 @@ import com.louis.app.cavity.R
 import com.louis.app.cavity.databinding.FragmentSettingsBinding
 import com.louis.app.cavity.domain.repository.PrefsRepository.Companion.MIN_TEMPLATE_SCALE
 import com.louis.app.cavity.ui.addwine.FragmentCamera.Companion.TEMPLATE_ROTATION
-import com.louis.app.cavity.util.TransitionHelper
 import com.louis.app.cavity.util.prepareWindowInsets
 import com.louis.app.cavity.util.setVisible
 import com.louis.app.cavity.util.setupNavigation
@@ -28,15 +27,7 @@ import java.text.DecimalFormat
 class FragmentSettings : Fragment(R.layout.fragment_settings) {
     private var _binding: FragmentSettingsBinding? = null
     private val binding get() = _binding!!
-    private val settingsViewModel: SettingsViewModel by activityViewModels()
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-
-        TransitionHelper(this).apply {
-            setFadeThrough(navigatingForward = false)
-        }
-    }
+    private val settingsViewModel: SettingsViewModel by activityViewModels { SettingsViewModel.Factory }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
@@ -45,7 +36,6 @@ class FragmentSettings : Fragment(R.layout.fragment_settings) {
         setupNavigation(binding.appBar.toolbar)
 
         applyInsets()
-        observe()
         setListeners()
         setupSliderFormatter()
         setupCurrencyButtons()
@@ -61,18 +51,6 @@ class FragmentSettings : Fragment(R.layout.fragment_settings) {
         binding.appVersion.prepareWindowInsets(false) { view, _, _, _, right, bottom ->
             view.updatePadding(right = right, bottom = bottom)
             WindowInsetsCompat.CONSUMED
-        }
-    }
-
-    private fun observe() {
-        settingsViewModel.userFeedback.observe(viewLifecycleOwner) {
-            it.getContentIfNotHandled()?.let { stringRes ->
-                binding.coordinator.showSnackbar(stringRes)
-            }
-        }
-
-        settingsViewModel.isLoading.observe(viewLifecycleOwner) {
-            binding.progressBar.setVisible(it)
         }
     }
 
@@ -150,7 +128,7 @@ class FragmentSettings : Fragment(R.layout.fragment_settings) {
                     activity.window.clearFlags(secureFlag)
                 }
 
-                settingsViewModel.setPreventScrenshots(isChecked)
+                settingsViewModel.setPreventScreenshots(isChecked)
             }
         }
 

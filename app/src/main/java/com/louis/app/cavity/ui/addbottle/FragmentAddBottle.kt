@@ -4,20 +4,27 @@ import android.os.Bundle
 import android.view.View
 import androidx.core.view.doOnPreDraw
 import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.fragment.findNavController
+import kotlinx.coroutines.launch
 import androidx.navigation.fragment.navArgs
-import com.google.android.material.transition.MaterialSharedAxis
 import com.louis.app.cavity.ui.SnackbarProvider
+import com.louis.app.cavity.ui.addbottle.viewmodel.AddBottleEvent
 import com.louis.app.cavity.ui.addbottle.viewmodel.AddBottleViewModel
 import com.louis.app.cavity.ui.stepper.Stepper
 import com.louis.app.cavity.ui.widget.friendpicker.FriendPickerViewModel
-import com.louis.app.cavity.util.TransitionHelper
 import com.louis.app.cavity.util.showSnackbar
 
 class FragmentAddBottle : Stepper() {
     private lateinit var snackbarProvider: SnackbarProvider
-    private val addBottleViewModel: AddBottleViewModel by viewModels()
-    private val friendPickerViewModel: FriendPickerViewModel by viewModels()
+    private val addBottleViewModel: AddBottleViewModel by viewModels {
+        AddBottleViewModel.Factory
+    }
+    private val friendPickerViewModel: FriendPickerViewModel by viewModels {
+        FriendPickerViewModel.Factory
+    }
     private val args: FragmentAddBottleArgs by navArgs()
 
     override val showStepperProgress = true
@@ -28,24 +35,12 @@ class FragmentAddBottle : Stepper() {
         { FragmentInquireOtherInfo() }
     )
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-
-        TransitionHelper(this).apply {
-            setSharedAxisTransition(MaterialSharedAxis.Z, navigatingForward = false)
-            setFadeThrough(navigatingForward = true)
-        }
-    }
-
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         postponeEnterTransition()
         view.doOnPreDraw { startPostponedEnterTransition() }
 
         snackbarProvider = activity as SnackbarProvider
-
-        // editedBottleId is equal to 0 if user is not editing a bottle, but adding a new one
-        addBottleViewModel.start(args.wineId, args.editedBottleId)
 
         if (args.editedBottleId > 0L) {
             friendPickerViewModel.fetchFriendsFromEditedBottleId(args.editedBottleId)
@@ -55,17 +50,18 @@ class FragmentAddBottle : Stepper() {
     }
 
     private fun observe() {
-        addBottleViewModel.userFeedback.observe(viewLifecycleOwner) {
-            it.getContentIfNotHandled()?.let { stringRes ->
-                binding.coordinator.showSnackbar(stringRes)
-            }
-        }
-
-        addBottleViewModel.completedEvent.observe(viewLifecycleOwner) {
-            it.getContentIfNotHandled()?.let { stringRes ->
-                findNavController().popBackStack()
-                // Using snackbar provider since we are quitting this fragment
-                snackbarProvider.onShowSnackbarRequested(stringRes)
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                addBottleViewModel.event.collect { event ->
+                    when (event) {
+                        is AddBottleEvent.UserFeedback ->
+                            binding.coordinator.showSnackbar(event.resId)
+                        is AddBottleEvent.Completed -> {
+                            findNavController().popBackStack()
+                            snackbarProvider.onShowSnackbarRequested(event.resId)
+                        }
+                    }
+                }
             }
         }
     }

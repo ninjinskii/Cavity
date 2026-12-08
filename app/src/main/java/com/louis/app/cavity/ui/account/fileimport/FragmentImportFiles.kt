@@ -5,13 +5,18 @@ import android.os.Bundle
 import android.view.View
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
-import com.google.android.material.transition.MaterialSharedAxis
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
 import com.louis.app.cavity.R
 import com.louis.app.cavity.databinding.FragmentImportFilesBinding
 import com.louis.app.cavity.ui.ActivityMain
-import com.louis.app.cavity.util.TransitionHelper
+import com.louis.app.cavity.util.prepareWindowInsets
 import com.louis.app.cavity.util.setupNavigation
 import com.louis.app.cavity.util.showSnackbar
 
@@ -19,14 +24,10 @@ class FragmentImportFiles : Fragment(R.layout.fragment_import_files) {
     private lateinit var pickFiles: ActivityResultLauncher<Array<String>>
     private var _binding: FragmentImportFilesBinding? = null
     private val binding get() = _binding!!
-    private val fileImportViewModel: FileImportViewModel by viewModels()
+    private val fileImportViewModel: FileImportViewModel by viewModels { FileImportViewModel.Factory }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        TransitionHelper(this).setSharedAxisTransition(
-            MaterialSharedAxis.Z,
-            navigatingForward = false
-        )
 
         pickFiles =
             registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { filesUris ->
@@ -40,16 +41,29 @@ class FragmentImportFiles : Fragment(R.layout.fragment_import_files) {
 
         setupNavigation(binding.appBar.toolbar)
 
+        applyInsets()
         observe()
         setListeners()
     }
 
+    private fun applyInsets() {
+        binding.appBar.toolbarLayout.prepareWindowInsets { view, _, left, top, right, _ ->
+            view.updatePadding(left = left, right = right, top = top)
+            WindowInsetsCompat.CONSUMED
+        }
+    }
+
     private fun observe() {
-        fileImportViewModel.fileImportedEvent.observe(viewLifecycleOwner) {
-            it?.getContentIfNotHandled()?.let { values ->
-                binding.coordinator.showSnackbar(
-                    getString(R.string.file_imported, values.first, values.second)
-                )
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                fileImportViewModel.event.collect { event ->
+                    when (event) {
+                        is FileImportEvent.FileImported ->
+                            binding.coordinator.showSnackbar(
+                                getString(R.string.file_imported, event.binded, event.total)
+                            )
+                    }
+                }
             }
         }
     }

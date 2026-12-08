@@ -25,11 +25,15 @@ class WineRepository private constructor(app: Application) : Repository(app) {
 
     suspend fun hideWineById(wineId: Long) = wineDao.hideWineById(wineId)
 
+    suspend fun deleteWine(wine: Wine) = wineDao.deleteWine(wine)
+
     suspend fun deleteWineById(wineId: Long) = wineDao.deleteWineById(wineId)
 
     fun getWineById(wineId: Long) = wineDao.getWineById(wineId)
 
     suspend fun getWineByIdNotLive(wineId: Long) = wineDao.getWineByIdNotLive(wineId)
+
+    fun getWineByIdFlow(wineId: Long) = wineDao.getWineByIdFlow(wineId)
 
     suspend fun getAllWinesNotLive() = wineDao.getAllWinesNotLive()
 
@@ -39,6 +43,9 @@ class WineRepository private constructor(app: Application) : Repository(app) {
     fun getNamingsForCounty(countyId: Long) = wineDao.getNamingsForCounty(countyId)
 
     fun getWinesWithBottlesByCounty(countyId: Long) = wineDao.getWinesWithBottlesByCounty(countyId)
+
+    fun getWinesWithBottlesByCountyFlow(countyId: Long, storageLocation: String?) =
+        wineDao.getWinesWithBottlesByCountyFlow(countyId, storageLocation)
 
     suspend fun deleteAllWines() = wineDao.deleteAll()
 }

@@ -2,74 +2,117 @@ package com.louis.app.cavity.ui.settings
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.LiveData
-import androidx.lifecycle.MutableLiveData
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.louis.app.cavity.domain.repository.PrefsRepository
-import com.louis.app.cavity.util.Event
-import com.louis.app.cavity.util.postOnce
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
-class SettingsViewModel(app: Application) : AndroidViewModel(app) {
-    private val prefsRepository = PrefsRepository.getInstance(app)
+sealed interface SettingsEvent {
+    data class WindowFocusChanged(val hasFocus: Boolean) : SettingsEvent
+}
 
-    private val _userFeedback = MutableLiveData<Event<Int>>()
-    val userFeedback: LiveData<Event<Int>>
-        get() = _userFeedback
+class SettingsViewModel(
+    app: Application,
+    private val prefsRepository: PrefsRepository
+) : AndroidViewModel(app) {
 
-    private val _isLoading = MutableLiveData(false)
-    val isLoading: LiveData<Boolean>
-        get() = _isLoading
+    private val _event = MutableSharedFlow<SettingsEvent>(extraBufferCapacity = 1)
+    val event: SharedFlow<SettingsEvent> = _event.asSharedFlow()
 
-    private val _windowFocusChangedEvent = MutableLiveData<Event<Boolean>>()
-    val windowFocusChangedEvent: LiveData<Event<Boolean>>
-        get() = _windowFocusChangedEvent
+    val skewBottle = prefsRepository.skewBottle
+    val defaultCurrency = prefsRepository.defaultCurrency
+    val templateSize = prefsRepository.templateSize
+    val autoBackup = prefsRepository.autoBackup
+    val errorReportingConsent = prefsRepository.errorReportingConsent
+    val preventScreenshots = prefsRepository.preventScreenshots
+    val enableBottleStorageLocation = prefsRepository.enableBottleStorageLocation
+
+    /**
+     * An error reporting version that gets the firs value immediatly, avoiding the nned for a
+     * coroutine when getting instances of ErrorReporter
+     */
+    val errorReportingConsentSync = errorReportingConsent
+        .stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            false
+        )
+
+    private val skewBottleSync = skewBottle.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    private val defaultCurrencySync = defaultCurrency.stateIn(viewModelScope, SharingStarted.Eagerly, "€")
+    private val templateSizeSync = templateSize.stateIn(viewModelScope, SharingStarted.Eagerly, 0.9f)
+    private val autoBackupSync = autoBackup.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    private val preventScreenshotsSync = preventScreenshots.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    private val enableBottleStorageLocationSync = enableBottleStorageLocation.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    fun getSkewBottle() = skewBottleSync.value
+    fun getDefaultCurrency() = defaultCurrencySync.value
+    fun getTemplateSize() = templateSizeSync.value
+    fun getAutoBackup() = autoBackupSync.value
+    fun getErrorReportingConsent() = errorReportingConsentSync.value
+    fun getPreventScreenshots() = preventScreenshotsSync.value
+    fun getEnableBottleStorageLocation() = enableBottleStorageLocationSync.value
 
     fun setSkewBottle(skew: Boolean) {
-        prefsRepository.setSkewBottle(skew)
+        viewModelScope.launch {
+            prefsRepository.setSkewBottle(skew)
+        }
     }
 
     fun setDefaultCurrency(currency: String) {
-        prefsRepository.setDefaultCurrency(currency)
+        viewModelScope.launch {
+            prefsRepository.setDefaultCurrency(currency)
+        }
     }
 
     fun setTemplateSize(templateSize: Float) {
-        prefsRepository.setTemplateSize(templateSize)
+        viewModelScope.launch {
+            prefsRepository.setTemplateSize(templateSize)
+        }
     }
 
     fun setAutoBackup(autoBackup: Boolean) {
-        prefsRepository.setAutoBackup(autoBackup)
+        viewModelScope.launch {
+            prefsRepository.setAutoBackup(autoBackup)
+        }
     }
 
     fun setErrorReportingConsent(consent: Boolean) {
-        prefsRepository.setErrorReportingConsent(consent)
+        viewModelScope.launch {
+            prefsRepository.setErrorReportingConsent(consent)
+        }
     }
 
-    fun setPreventScrenshots(preventScreenshots: Boolean) {
-        prefsRepository.setPreventScreenshots(preventScreenshots)
+    fun setPreventScreenshots(preventScreenshots: Boolean) {
+        viewModelScope.launch {
+            prefsRepository.setPreventScreenshots(preventScreenshots)
+
+        }
     }
 
     fun setEnableBottleStorageLocation(enableStorageLocation: Boolean) {
-        prefsRepository.setEnableBottleStorageLocation(enableStorageLocation)
+        viewModelScope.launch {
+            prefsRepository.setEnableBottleStorageLocation(enableStorageLocation)
+        }
     }
-
-    fun getSkewBottle() = prefsRepository.getSkewBottle()
-
-    fun getDefaultCurrency() = prefsRepository.getDefaultCurrency()
-
-    fun getTemplateSize() = prefsRepository.getTemplateSize()
-
-    fun getAutoBackup() = prefsRepository.getAutoBackup()
-
-    fun getErrorReportingConsent() = prefsRepository.getErrorReportingConsent()
-
-    fun getPreventScreenshots() = prefsRepository.getPreventScreenshots()
-
-    fun getEnableBottleStorageLocation() = prefsRepository.getEnableBottleStorageLocation()
 
     fun notifyWindowFocusChanged(hasFocus: Boolean) {
-        _windowFocusChangedEvent.postOnce(hasFocus)
+        _event.tryEmit(SettingsEvent.WindowFocusChanged(hasFocus))
     }
 
-    fun clearWindowFocusChangedEvent() {
-        _windowFocusChangedEvent.value?.getContentIfNotHandled()
+    companion object {
+        val Factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                SettingsViewModel(app, PrefsRepository.getInstance(app))
+            }
+        }
     }
 }

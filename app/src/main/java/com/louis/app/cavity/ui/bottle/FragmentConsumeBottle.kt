@@ -5,21 +5,22 @@ import android.view.View
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import androidx.fragment.app.Fragment
-import androidx.fragment.app.activityViewModels
 import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.fragment.findNavController
 import androidx.navigation.fragment.navArgs
-import com.google.android.material.transition.MaterialSharedAxis
+import kotlinx.coroutines.launch
 import com.louis.app.cavity.R
 import com.louis.app.cavity.databinding.FragmentConsumeBottleBinding
+import com.louis.app.cavity.ui.bottle.ConsumeGiftBottleEvent
 import com.louis.app.cavity.ui.DatePicker
 import com.louis.app.cavity.ui.SimpleInputDialog
 import com.louis.app.cavity.ui.SnackbarProvider
-import com.louis.app.cavity.ui.manager.AddItemViewModel
 import com.louis.app.cavity.ui.widget.friendpicker.FriendPickerBottomSheet
 import com.louis.app.cavity.ui.widget.friendpicker.FriendPickerView
 import com.louis.app.cavity.ui.widget.friendpicker.FriendPickerViewModel
-import com.louis.app.cavity.util.TransitionHelper
 import com.louis.app.cavity.util.prepareWindowInsets
 
 class FragmentConsumeBottle : Fragment(R.layout.fragment_consume_bottle) {
@@ -27,19 +28,13 @@ class FragmentConsumeBottle : Fragment(R.layout.fragment_consume_bottle) {
     private var datePicker: DatePicker? = null
     private var _binding: FragmentConsumeBottleBinding? = null
     private val binding get() = _binding!!
-    private val addItemViewModel: AddItemViewModel by activityViewModels()
-    private val consumeGiftBottleViewModel: ConsumeGiftBottleViewModel by viewModels()
-    private val friendPickerViewModel: FriendPickerViewModel by viewModels()
-    private val args: FragmentConsumeBottleArgs by navArgs()
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-
-        TransitionHelper(this).apply {
-            setSharedAxisTransition(MaterialSharedAxis.Y, navigatingForward = false)
-            setFadeThrough(navigatingForward = true)
-        }
+    private val consumeGiftBottleViewModel: ConsumeGiftBottleViewModel by viewModels {
+        ConsumeGiftBottleViewModel.Factory
     }
+    private val friendPickerViewModel: FriendPickerViewModel by viewModels {
+        FriendPickerViewModel.Factory
+    }
+    private val args: FragmentConsumeBottleArgs by navArgs()
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
@@ -82,12 +77,22 @@ class FragmentConsumeBottle : Fragment(R.layout.fragment_consume_bottle) {
     }
 
     private fun observe() {
-        friendPickerViewModel.getAllFriends().observe(viewLifecycleOwner) {
-            binding.friendPicker.setFriends(it)
-        }
-
-        friendPickerViewModel.selectedFriends.observe(viewLifecycleOwner) {
-            binding.friendPicker.setSelectedFriends(it)
+        viewLifecycleOwner.lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    friendPickerViewModel.selectedFriends.collect { friends ->
+                        binding.friendPicker.setSelectedFriends(friends)
+                    }
+                }
+                launch {
+                    consumeGiftBottleViewModel.event.collect { event ->
+                        when (event) {
+                            is ConsumeGiftBottleEvent.UserFeedback ->
+                                snackbarProvider.onShowSnackbarRequested(event.resId)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -135,7 +140,7 @@ class FragmentConsumeBottle : Fragment(R.layout.fragment_consume_bottle) {
             hint = R.string.add_friend_label,
             icon = R.drawable.ic_person,
         ) {
-            addItemViewModel.insertFriend(it)
+            consumeGiftBottleViewModel.createFriend(it)
         }
 
         SimpleInputDialog(requireContext(), layoutInflater, viewLifecycleOwner)

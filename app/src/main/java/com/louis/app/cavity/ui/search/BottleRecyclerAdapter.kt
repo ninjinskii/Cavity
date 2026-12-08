@@ -24,11 +24,10 @@ class BottleRecyclerAdapter(
     private val pickMode: Boolean,
     private val onPicked: (BoundedBottle, Boolean) -> Unit
 ) :
-    ListAdapter<BoundedBottle, BottleRecyclerAdapter.BottleViewHolder>(BottleItemDiffCallback()) {
+    ListAdapter<BottleListItem, BottleRecyclerAdapter.BottleViewHolder>(BottleItemDiffCallback()) {
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): BottleViewHolder {
         val binding = ItemBottleBinding.inflate(LayoutInflater.from(parent.context), parent, false)
-
         return BottleViewHolder(binding)
     }
 
@@ -36,26 +35,51 @@ class BottleRecyclerAdapter(
         holder.bind(getItem(position))
     }
 
-    class BottleItemDiffCallback : DiffUtil.ItemCallback<BoundedBottle>() {
-        override fun areItemsTheSame(oldItem: BoundedBottle, newItem: BoundedBottle) =
-            oldItem.bottle.id == newItem.bottle.id
+    override fun onBindViewHolder(
+        holder: BottleViewHolder,
+        position: Int,
+        payloads: MutableList<Any>
+    ) {
+        if (payloads.isNotEmpty() && payloads.all { it === SelectionChanged }) {
+            holder.bindSelection(getItem(position).isSelected)
+        } else {
+            holder.bind(getItem(position))
+        }
+    }
 
-        override fun areContentsTheSame(oldItem: BoundedBottle, newItem: BoundedBottle) =
+    class BottleItemDiffCallback : DiffUtil.ItemCallback<BottleListItem>() {
+        override fun areItemsTheSame(oldItem: BottleListItem, newItem: BottleListItem) =
+            oldItem.boundedBottle.bottle.id == newItem.boundedBottle.bottle.id
+
+        override fun areContentsTheSame(oldItem: BottleListItem, newItem: BottleListItem) =
             oldItem == newItem
+
+        override fun getChangePayload(oldItem: BottleListItem, newItem: BottleListItem): Any? {
+            return if (
+                oldItem.boundedBottle == newItem.boundedBottle &&
+                oldItem.isSelected != newItem.isSelected
+            ) {
+                SelectionChanged
+            } else {
+                null
+            }
+        }
     }
 
     inner class BottleViewHolder(private val binding: ItemBottleBinding) :
         RecyclerView.ViewHolder(binding.root) {
 
-        fun bind(boundedBottle: BoundedBottle) {
+        fun bind(item: BottleListItem) {
+            val boundedBottle = item.boundedBottle
             val (bottle, wine) = boundedBottle
             val wineColor = ContextCompat.getColor(itemView.context, wine.color.colorRes)
-
-            ViewCompat.setTransitionName(binding.root, bottle.id.toString())
+            val transition =
+                itemView.context.getString(R.string.transition_bottle_details, bottle.id)
+            ViewCompat.setTransitionName(binding.root, transition)
 
             with(binding) {
                 marker.setVisible(bottle.consumed.toBoolean())
-                checkedIcon.setVisible(bottle.selected)
+                checkedIcon.setVisible(item.isSelected)
                 vintage.text = bottle.vintage.toString()
             }
 
@@ -68,10 +92,8 @@ class BottleRecyclerAdapter(
 
             binding.root.setOnClickListener {
                 if (pickMode) {
-                    bottle.selected = !bottle.selected
                     TransitionManager.beginDelayedTransition(it as ViewGroup)
-                    binding.checkedIcon.setVisible(bottle.selected)
-                    onPicked(boundedBottle, bottle.selected)
+                    onPicked(boundedBottle, !item.isSelected)
                 } else {
                     onItemClicked(itemView, boundedBottle)
                 }
@@ -81,6 +103,10 @@ class BottleRecyclerAdapter(
             if (binding.capacity != null) {
                 bindLargeScreenVariant(wine, bottle)
             }
+        }
+
+        fun bindSelection(isSelected: Boolean) {
+            binding.checkedIcon.setVisible(isSelected)
         }
 
         private fun bindLargeScreenVariant(wine: Wine, bottle: Bottle) {
@@ -109,4 +135,6 @@ class BottleRecyclerAdapter(
             }
         }
     }
+
+    private object SelectionChanged
 }
