@@ -67,6 +67,9 @@ interface HistoryDao {
     @Query("SELECT * FROM history_entry INNER JOIN bottle ON bottle.id = bottle_id WHERE wine_id=:wineId AND (type = 0 OR type = 4) ORDER BY date DESC")
     fun getConsumptionsForWineWithoutGifts(wineId: Long): PagingSource<Int, BoundedHistoryEntry>
 
+    @Query("SELECT history_entry.* FROM history_entry INNER JOIN bottle ON bottle.id = bottle_id WHERE wine_id=:wineId AND (type = 0 OR type = 4) ORDER BY date DESC")
+    suspend fun getTastingLogEntriesNotPaged(wineId: Long): List<HistoryEntry>
+
     @Transaction
     @Query("SELECT * FROM history_entry WHERE bottle_id=:bottleId AND (type = 1 OR type = 3) LIMIT 1")
     fun getReplenishmentForBottleNotPaged(bottleId: Long): Flow<HistoryEntryWithFriends?>

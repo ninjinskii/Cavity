@@ -37,7 +37,7 @@ class HistoryRepository private constructor(app: Application) : Repository(app) 
 
     fun getPagedEntriesFilteredBy(filter: HistoryFilter): Flow<PagingData<HistoryUiModel>> {
         return Pager(
-            PagingConfig(pageSize = 50, prefetchDistance = 20, enablePlaceholders = true)
+            PagingConfig(pageSize = 50, prefetchDistance = 20, enablePlaceholders = true, jumpThreshold = 50)
         ) {
             getDataSource(filter)
         }.flow
@@ -53,6 +53,9 @@ class HistoryRepository private constructor(app: Application) : Repository(app) 
     }
 
     suspend fun getAllEntriesNotPagedNotLive() = historyDao.getAllEntriesNotPagedNotLive()
+
+    suspend fun getTastingLogEntriesNotPaged(wineId: Long) =
+        historyDao.getTastingLogEntriesNotPaged(wineId)
 
     fun getYears() = historyDao.getYears()
 
