@@ -41,7 +41,7 @@
     <!-- App -->
     <string name="app_name">Cavity</string>
     <string name="consumed">Cette bouteille à été consommée.</string>
-    <string name="home">Acceuil</string>
+    <string name="home">Accueil</string>
     <string name="add_wine">Ajouter un vin</string>
     <string name="add_bottle">Ajouter une bouteille</string>
     <string name="delete_wine">Supprimer le vin et ses bouteilles</string>
